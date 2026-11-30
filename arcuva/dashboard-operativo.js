@@ -47,6 +47,80 @@ function modal(title,rows){
  document.addEventListener('keydown',onKey,{once:true});
  overlay.querySelector('button').focus();
 }
+// Vista ampliada: usa exactamente el mismo conteo de campañas activas del Top 5.
+function allElementLeaders(){
+ const active=activeCampaigns();
+ return current.screens.map(screen=>({
+   screen,
+   campaigns:active.filter(c=>(c.pantallaIds||[]).includes(screen.id))
+ })).sort((a,b)=>b.campaigns.length-a.campaigns.length||String(a.screen.nombre).localeCompare(String(b.screen.nombre),'es'));
+}
+function openAllElements(){
+ document.querySelector('.arcuva-all-elements-backdrop')?.remove();
+ const overlay=document.createElement('div');
+ overlay.className='arcuva-all-elements-backdrop';
+ overlay.innerHTML='<section class="arcuva-all-elements-dialog" role="dialog" aria-modal="true" aria-labelledby="arcuvaAllElementsTitle">'+
+   '<header class="arcuva-all-elements-head"><div><span class="arcuva-all-elements-kicker">DASHBOARD · ARCUVA</span>'+
+   '<h2 id="arcuvaAllElementsTitle">Elementos y campañas</h2>'+
+   '<p>Campañas activas por elemento, ordenados de mayor a menor.</p></div>'+
+   '<button class="arcuva-all-elements-close" type="button" aria-label="Cerrar listado">Cerrar ×</button></header>'+
+   '<div class="arcuva-all-elements-body">'+
+   '<div class="arcuva-all-elements-tools"><button type="button" class="arcuva-all-elements-back" hidden>← Volver a todos los elementos</button>'+
+   '<label class="arcuva-all-elements-filter">Buscar elemento <input type="search" placeholder="Nombre de pantalla o elemento…" id="arcuvaAllElementsSearch"></label>'+
+   '<span class="arcuva-all-elements-summary" id="arcuvaAllElementsCount"></span></div>'+
+   '<div id="arcuvaAllElementsContent"></div></div></section>';
+ document.body.appendChild(overlay);
+ const close=()=>{overlay.remove();document.removeEventListener('keydown',onKey)};
+ const onKey=e=>{if(e.key==='Escape')close()};
+ document.addEventListener('keydown',onKey);
+ overlay.addEventListener('click',e=>{if(e.target===overlay)close()});
+ overlay.querySelector('.arcuva-all-elements-close').addEventListener('click',close);
+ const back=overlay.querySelector('.arcuva-all-elements-back');
+ const search=overlay.querySelector('#arcuvaAllElementsSearch');
+ const count=overlay.querySelector('#arcuvaAllElementsCount');
+ const content=overlay.querySelector('#arcuvaAllElementsContent');
+ let selectedId=null;
+ const leaders=allElementLeaders();
+ function showList(){
+   selectedId=null;
+   back.hidden=true;search.closest('label').hidden=false;
+   const query=search.value.trim().toLocaleLowerCase('es');
+   const list=leaders.filter(x=>String(x.screen.nombre||'').toLocaleLowerCase('es').includes(query));
+   count.textContent=list.length+' de '+leaders.length+' elementos';
+   content.innerHTML=list.length?'<div class="arcuva-all-elements-table-wrap"><table class="arcuva-all-elements-table">'+
+     '<thead><tr><th>#</th><th>Elemento / pantalla</th><th>Campañas activas</th><th></th></tr></thead><tbody>'+
+     list.map(o=>'<tr><td><span class="arcuva-rank">'+(leaders.indexOf(o)+1)+'</span></td>'+
+       '<td>'+esc(o.screen.nombre||'Sin nombre')+'</td><td><span class="arcuva-count">'+num(o.campaigns.length)+'</span></td>'+
+       '<td><button class="arcuva-all-elements-see" type="button" data-element-id="'+esc(o.screen.id)+'">Ver campañas ›</button></td></tr>').join('')+
+     '</tbody></table></div>':'<p class="arcuva-all-elements-empty">No hay elementos que coincidan con la búsqueda.</p>';
+   content.querySelectorAll('[data-element-id]').forEach(btn=>btn.addEventListener('click',()=>showDetail(btn.dataset.elementId)));
+ }
+ function showDetail(id){
+   const element=leaders.find(x=>String(x.screen.id)===id);
+   if(!element)return;
+   selectedId=id;back.hidden=false;search.closest('label').hidden=true;
+   count.textContent=num(element.campaigns.length)+' campañas activas';
+   content.innerHTML='<div class="arcuva-all-elements-detail-head"><h3>'+esc(element.screen.nombre||'Elemento')+'</h3>'+
+     '<p>Campañas activas vinculadas a este elemento</p></div>'+
+     (element.campaigns.length?'<div class="arcuva-all-elements-campaigns">'+
+       element.campaigns.slice().sort((a,b)=>String(a.campania).localeCompare(String(b.campania),'es')).map(c=>
+       '<button class="arcuva-all-elements-campaign" data-campaign-id="'+esc(c.id)+'" type="button">'+
+       '<strong>'+esc(c.campania||'Campaña')+'</strong>'+
+       '<span>'+esc(c.cliente||'Sin cliente')+' · '+num(c.porcentaje)+'% · '+asDate(c.fecha_desde)+' al '+asDate(c.fecha_hasta)+'</span>'+
+       '<span class="arcuva-all-elements-campaign-action">Ir a campaña ›</span></button>').join('')+'</div>':
+       '<p class="arcuva-all-elements-empty">Este elemento no tiene campañas activas.</p>');
+   content.querySelectorAll('[data-campaign-id]').forEach(btn=>btn.addEventListener('click',()=>{
+     const id=btn.dataset.campaignId;close();
+     const nav=document.querySelector('.nav[data-page="campanias"]');if(!nav)return;
+     nav.click();window.dispatchEvent(new CustomEvent('arcuva-focus-campaign',{detail:{id}}));
+   }));
+   content.scrollIntoView({block:'nearest'});
+ }
+ back.addEventListener('click',showList);
+ search.addEventListener('input',showList);
+ showList();
+ overlay.querySelector('.arcuva-all-elements-close').focus();
+}
 function update(){
  if(!base.getProfile()||!$('page-resumen'))return;
  const data=base.getModel();
@@ -88,6 +162,7 @@ function update(){
  $('arcuvaStatusLegend').innerHTML=dataStates.map(s=>'<div class="arcuva-legend-row"><i style="background:'+s.color+'"></i><span>'+s.name+'</span><strong>'+num(s.n)+' ('+(total?Math.round(s.n/total*100):0)+'%)</strong></div>').join('');
  $('arcuvaSummaryNotice').textContent=data.playerQueryFailed?'No se pudo consultar el estado de conexión de las pantallas.': 'Estado según última verificación disponible · Vencimientos próximos: 7 días';
 }
+$('arcuvaOpenAllElements')?.addEventListener('click',openAllElements);
 $('arcuvaExpiringCard')?.addEventListener('click',()=>modal('Campañas próximas a vencer · 7 días',expiring().map(c=>({id:c.id,title:c.campania||'Campaña',info:(c.cliente||'Sin cliente')+' · Vence: '+asDate(c.fecha_hasta)}))));
 window.addEventListener('arcuva-data-loaded',update);
 window.addEventListener('arcuva-page-resumen',update);
