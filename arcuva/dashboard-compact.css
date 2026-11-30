@@ -233,3 +233,41 @@
 .arcuva-summary-modal-link:focus-visible{
  outline:3px solid #2475db;outline-offset:2px;
 }
+
+/* Vista completa de elementos y campañas: acceso desde el título Top 5 */
+#page-resumen .arcuva-top-heading-action{display:inline-flex;align-items:center;gap:8px;color:inherit;font:inherit;font-weight:inherit;letter-spacing:inherit;line-height:inherit;border:0;background:transparent;cursor:pointer;padding:3px 4px;border-radius:6px;text-align:left}
+#page-resumen .arcuva-top-heading-action:hover,#page-resumen .arcuva-top-heading-action:focus-visible{color:#1166bc;background:#eff6ff;outline-offset:3px}
+#page-resumen .arcuva-top-heading-action span{font-size:14px;color:#2173c7}
+.arcuva-all-elements-backdrop{position:fixed;inset:0;background:rgba(13,29,53,.55);z-index:11000;display:flex;align-items:center;justify-content:center;padding:20px}
+.arcuva-all-elements-dialog{background:#fff;color:#172944;width:min(960px,100%);max-height:min(90vh,920px);display:flex;flex-direction:column;overflow:hidden;border:1px solid #dfe8f3;border-radius:17px;box-shadow:0 22px 80px rgba(0,0,0,.26)}
+.arcuva-all-elements-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding:24px 28px 18px;border-bottom:1px solid #e5ebf3}
+.arcuva-all-elements-kicker{font-size:10px;letter-spacing:.11em;color:#67819f;font-weight:800}
+.arcuva-all-elements-head h2{font-size:24px;line-height:1.22;margin:4px 0 5px;color:#122e53}
+.arcuva-all-elements-head p{margin:0;color:#667b93;font-size:13px}
+.arcuva-all-elements-close,.arcuva-all-elements-back{border:1px solid #d7e2ed;border-radius:8px;padding:9px 12px;background:#fff;color:#22517f;font-size:12px;font-weight:750;cursor:pointer}
+.arcuva-all-elements-close:hover,.arcuva-all-elements-back:hover{background:#eff6ff}
+.arcuva-all-elements-body{padding:20px 28px 26px;overflow:auto;min-height:140px}
+.arcuva-all-elements-tools{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:18px}
+.arcuva-all-elements-filter{display:flex;flex-direction:column;gap:6px;color:#516884;font-size:12px;font-weight:750;min-width:min(300px,100%)}
+.arcuva-all-elements-filter input{min-height:40px;border:1px solid #d7e2ed;border-radius:8px;padding:8px 11px;color:#243d60;background:#fff;font-size:13px}
+.arcuva-all-elements-summary{color:#667c93;font-size:12px;font-weight:750;padding-bottom:11px}
+.arcuva-all-elements-table-wrap{overflow-x:auto;border:1px solid #e2eaf4;border-radius:10px}
+.arcuva-all-elements-table{width:100%;border-collapse:collapse;min-width:490px}
+.arcuva-all-elements-table th{font-size:11px;color:#5c708b;background:#f2f6fb;text-align:left;padding:12px}
+.arcuva-all-elements-table td{border-top:1px solid #e7edf4;padding:11px 12px;font-size:13px;color:#1d3556;font-weight:650}
+.arcuva-all-elements-table th:first-child{width:58px}
+.arcuva-all-elements-table th:nth-child(3){width:160px;text-align:center}
+.arcuva-all-elements-table td:nth-child(3){text-align:center}
+.arcuva-all-elements-table th:last-child{width:145px}
+.arcuva-all-elements-see{background:none;color:#116bc4;cursor:pointer;border:0;font-size:12px;font-weight:800;white-space:nowrap;padding:8px 3px}
+.arcuva-all-elements-see:hover{text-decoration:underline}
+.arcuva-all-elements-detail-head h3{font-size:19px;color:#17395e;margin:0 0 4px}
+.arcuva-all-elements-detail-head p{margin:0 0 18px;color:#6a7b91;font-size:12px}
+.arcuva-all-elements-campaigns{display:grid;gap:10px}
+.arcuva-all-elements-campaign{width:100%;border:1px solid #e0e9f2;background:#fafcff;border-radius:10px;padding:13px 15px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;text-align:left;cursor:pointer}
+.arcuva-all-elements-campaign:hover{border-color:#8bbcf0;background:#f3f8ff}
+.arcuva-all-elements-campaign strong{grid-column:1;font-size:13px;color:#193c64}
+.arcuva-all-elements-campaign>span:nth-child(2){grid-column:1;font-size:12px;color:#718198}
+.arcuva-all-elements-campaign-action{grid-column:2;grid-row:1/3;align-self:center;color:#116bc4;font-weight:800;font-size:11px}
+.arcuva-all-elements-empty{font-size:13px;color:#718198;padding:18px}
+@media(max-width:600px){.arcuva-all-elements-backdrop{padding:0}.arcuva-all-elements-dialog{height:100dvh;max-height:none;border-radius:0}.arcuva-all-elements-head{padding:20px 16px 16px}.arcuva-all-elements-head h2{font-size:20px}.arcuva-all-elements-body{padding:16px}.arcuva-all-elements-campaign{grid-template-columns:1fr}.arcuva-all-elements-campaign-action{grid-column:1;grid-row:3}}
