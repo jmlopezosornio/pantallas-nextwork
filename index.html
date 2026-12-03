@@ -253,7 +253,8 @@
     const campaignLayoutScript = '<script src="./campaign-layout-v31.js?v=' + assetVersion + '">' + '<' + '/script>';
     const groupLayoutScript = '<script src="./groups-layout-v32.js?v=' + assetVersion + '">' + '<' + '/script>';
     const dashboardScript = '<script src="./dashboard-layout-v33.js?v=' + assetVersion + '">' + '<' + '/script>';
-    html = html.replace('</body>', editScript + campaignLayoutScript + groupLayoutScript + dashboardScript + '</body>');
+    const reportsScript = '<script src="./reports-admin.js?v=' + assetVersion + '">' + '<' + '/script>';
+    html = html.replace('</body>', editScript + campaignLayoutScript + groupLayoutScript + dashboardScript + reportsScript + '</body>');
 
     document.open();
     document.write(html);
