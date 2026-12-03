@@ -7,6 +7,10 @@
   let reportRows = [];
   let reportMode = 'general';
   let currentCompany = null;
+  let playsRequest = 0;
+  let playsReady = false;
+  let playsError = '';
+  const number = n => Number(n || 0).toLocaleString('es-AR');
 
   const svgReport = `<svg viewBox="0 0 24 24"><path d="M4 3h16v18H4z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>`;
 
@@ -82,8 +86,9 @@
       .reports-filter-grid label{font-size:11px;margin-bottom:6px;text-transform:uppercase;letter-spacing:.05em;color:#53657d}
       .reports-filter-grid select{background:#fff}
       .reports-summary{padding:0 24px 14px;color:#64748b;font-size:12px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+      .reports-plays-info{margin:0 24px 14px;font-size:12px;color:#47617e;line-height:1.5}
       .reports-table-wrap{margin:0 24px 24px;border:1px solid #dfe6ef;border-radius:14px;overflow:auto}
-      .reports-table{width:100%;border-collapse:collapse;min-width:900px}
+      .reports-table{width:100%;border-collapse:collapse;min-width:1060px}
       .reports-table th{background:linear-gradient(180deg,#0c477f,#083968);color:#fff;padding:13px 14px;font-size:12px;text-transform:none;letter-spacing:.01em;white-space:nowrap}
       .reports-table td{padding:12px 14px;border-bottom:1px solid #e7edf4;font-size:13px;color:#172033;vertical-align:top}
       .reports-table tr:nth-child(even) td{background:#f7faff}
@@ -217,10 +222,11 @@
           </div>
         </div>
         <div class="reports-summary"><span id="reportSummaryText">Preparando reporte…</span><strong id="reportCountText"></strong></div>
+        <div class="reports-plays-info" id="reportPlaysInfo" aria-live="polite">Seleccioná «Entre fechas» para consultar salidas registradas.</div>
         <div class="reports-table-wrap">
           <table class="reports-table">
-            <thead><tr><th>Cliente</th><th>Campaña</th><th>Vigencia</th><th>Pantallas</th><th>% Salidas</th></tr></thead>
-            <tbody id="reportBody"><tr><td colspan="5" class="reports-empty">Preparando reporte…</td></tr></tbody>
+            <thead><tr><th>Cliente</th><th>Campaña</th><th>Vigencia</th><th>Pantallas</th><th>% Salidas</th><th>Salidas registradas</th></tr></thead>
+            <tbody id="reportBody"><tr><td colspan="6" class="reports-empty">Preparando reporte…</td></tr></tbody>
           </table>
         </div>
       </div>`;
@@ -288,7 +294,10 @@
       desde:c.fecha_desde,
       hasta:c.fecha_hasta,
       pantallas:screensForCampaign(c).map(p=>p.nombre).filter(Boolean),
-      porcentaje:percent(c)
+      pantallaIds:screensForCampaign(c).map(p=>p.id).filter(Boolean),
+      porcentaje:percent(c),
+      plays:null,
+      unmeasured:false
     })).sort((a,b) => a.cliente.localeCompare(b.cliente,'es') || a.campania.localeCompare(b.campania,'es'));
   }
 
@@ -307,35 +316,117 @@
     return el?.selectedOptions?.[0]?.textContent || fallback;
   }
 
-  function renderReport(){
-    if(reportMode === 'fechas'){
-      const d = document.getElementById('reportDesde')?.value || '';
-      const h = document.getElementById('reportHasta')?.value || '';
-      if(d && h && d > h){
-        document.getElementById('reportBody').innerHTML = `<tr><td colspan="5" class="reports-empty">La fecha Desde no puede ser posterior a Hasta.</td></tr>`;
-        document.getElementById('reportCountText').textContent = '';
-        return;
-      }
-    }
-    populateFilters();
-    reportRows = getFilteredRows();
+  function renderPlaysBody(){
     const body = document.getElementById('reportBody');
-    const summary = document.getElementById('reportSummaryText');
-    const count = document.getElementById('reportCountText');
-    if(summary) summary.textContent = `Período: ${currentPeriodLabel()} · Cliente: ${selectedText('reportCliente','Todos')} · Campaña: ${selectedText('reportCampania','Todas')} · Pantalla: ${selectedText('reportPantalla','Todas')}`;
-    if(count) count.textContent = `${reportRows.length} campaña${reportRows.length===1?'':'s'}`;
     if(!body) return;
-    if(!reportRows.length){
-      body.innerHTML = `<tr><td colspan="5" class="reports-empty">No hay campañas para los filtros seleccionados.</td></tr>`;
-      return;
-    }
-    body.innerHTML = reportRows.map(r => `<tr>
+    body.innerHTML = reportRows.length ? reportRows.map(r => `<tr>
       <td>${esc(r.cliente)}</td>
       <td><strong>${esc(r.campania)}</strong></td>
       <td class="vigencia">${displayDate(r.desde)} – ${displayDate(r.hasta)}</td>
       <td class="reports-screen-list">${r.pantallas.length ? r.pantallas.map(esc).join(', ') : 'Sin pantalla asignada'}</td>
       <td class="pct">${r.porcentaje}%</td>
-    </tr>`).join('');
+      <td class="pct">${r.plays === null ? (r.unmeasured ? 'Sin medición individual' : '—') : number(r.plays) + (r.unmeasured ? ' *' : '')}</td>
+    </tr>`).join('') : '<tr><td colspan="6" class="reports-empty">No hay campañas para los filtros seleccionados.</td></tr>';
+  }
+
+  async function fetchPlayCounts(){
+    const request = ++playsRequest;
+    playsReady = false;
+    playsError = '';
+    const info = document.getElementById('reportPlaysInfo');
+    if(reportMode !== 'fechas'){
+      if(info) info.textContent = 'Modo General: sin conteo. Seleccioná «Entre fechas» para consultar salidas reales de Windows/Raspberry Pi; Taurus/VNNOX no tiene medición individual verificada.';
+      playsReady = true;
+      return;
+    }
+    const from = document.getElementById('reportDesde')?.value || '';
+    const to = document.getElementById('reportHasta')?.value || '';
+    const selectedScreen = document.getElementById('reportPantalla')?.value || '';
+    if(!from || !to || from > to){
+      playsError = 'Seleccioná un período válido con ambas fechas para consultar las salidas.';
+      if(info) info.textContent = playsError;
+      return;
+    }
+    if(!reportRows.length){
+      playsReady = true;
+      if(info) info.textContent = 'No hay campañas para contabilizar en este período.';
+      return;
+    }
+    if(typeof sb === 'undefined'){
+      playsError = 'La conexión con Supabase no está disponible.';
+      if(info) info.textContent = playsError;
+      return;
+    }
+    if(info) info.textContent = 'Consultando salidas reales registradas en Supabase…';
+    const begin = from + 'T00:00:00-03:00';
+    const d = new Date(to+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);
+    const end = d.toISOString().slice(0,10)+'T00:00:00-03:00';
+    try{
+      // Solo se consultan reproductores con medición por salida individual.
+      // RLS limita players y reproducciones a las pantallas autorizadas.
+      const allScreenIds = [...new Set(reportRows.flatMap(r => r.pantallaIds))];
+      let measurable = new Set();
+      if(allScreenIds.length){
+        const {data:players,error:playersError} = await sb.from('players')
+          .select('pantalla_id,tipo').in('pantalla_id',allScreenIds);
+        if(playersError) throw new Error('No se pudieron verificar los tipos de reproductor: '+playersError.message);
+        measurable = new Set((players||[])
+          .filter(p=>['windows','raspberry'].includes(String(p.tipo||'').toLowerCase()))
+          .map(p=>p.pantalla_id));
+      }
+      const counts = new Map();
+      for(let i=0;i<reportRows.length;i+=6){
+        const results = await Promise.all(reportRows.slice(i,i+6).map(async r=>{
+          const allIds = selectedScreen ? [selectedScreen] : r.pantallaIds;
+          const ids = allIds.filter(id=>measurable.has(id));
+          if(!ids.length) return {id:r.id,count:null,unmeasured:true};
+          const {count,error} = await sb.from('reproducciones')
+            .select('id',{count:'exact',head:true})
+            .eq('campania_id',r.id).in('pantalla_id',ids)
+            .gte('fecha_hora',begin).lt('fecha_hora',end);
+          if(error) throw new Error(error.message);
+          if(!Number.isSafeInteger(count) || count<0) throw new Error('Conteo de reproducciones no disponible.');
+          return {id:r.id,count,unmeasured:ids.length<allIds.length};
+        }));
+        if(request!==playsRequest)return;
+        results.forEach(x=>counts.set(x.id,x));
+      }
+      if(request!==playsRequest)return;
+      reportRows.forEach(r=>{const x=counts.get(r.id);r.plays=x?.count??null;r.unmeasured=x?.unmeasured??true;});
+      const total = reportRows.reduce((sum,r)=>sum+(r.plays||0),0);
+      const partial = reportRows.filter(r=>r.unmeasured).length;
+      playsReady=true;
+      if(info)info.textContent='Salidas registradas en Windows/Raspberry Pi: '+number(total)+'. Campañas con pantallas sin medición individual: '+partial+'. * Conteo parcial. VNNOX/Taurus no se contabiliza. No se estiman salidas.';
+      renderPlaysBody();
+    }catch(err){
+      if(request!==playsRequest)return;
+      playsError='No se pudo verificar la cantidad de salidas: '+String(err.message||err);
+      if(info)info.textContent=playsError;
+      renderPlaysBody();
+    }
+  }
+
+  function renderReport(){
+    ++playsRequest;
+    if(reportMode === 'fechas'){
+      const d = document.getElementById('reportDesde')?.value || '';
+      const h = document.getElementById('reportHasta')?.value || '';
+      if(d && h && d > h){
+        document.getElementById('reportBody').innerHTML = '<tr><td colspan="6" class="reports-empty">La fecha Desde no puede ser posterior a Hasta.</td></tr>';
+        document.getElementById('reportCountText').textContent = '';
+        document.getElementById('reportPlaysInfo').textContent = 'Corregí las fechas para consultar salidas.';
+        playsReady=false;playsError='Período inválido';
+        return;
+      }
+    }
+    populateFilters();
+    reportRows = getFilteredRows();
+    const summary = document.getElementById('reportSummaryText');
+    const count = document.getElementById('reportCountText');
+    if(summary) summary.textContent = `Período: ${currentPeriodLabel()} · Cliente: ${selectedText('reportCliente','Todos')} · Campaña: ${selectedText('reportCampania','Todas')} · Pantalla: ${selectedText('reportPantalla','Todas')}`;
+    if(count) count.textContent = `${reportRows.length} campaña${reportRows.length===1?'':'s'}`;
+    renderPlaysBody();
+    void fetchPlayCounts();
   }
 
   function openReportsPage(){
@@ -350,8 +441,11 @@
     renderReport();
   }
 
-  function printReport(){
-    renderReport();
+  async function printReport(){
+    if(reportMode==='fechas' && (!playsReady || playsError)){
+      await fetchPlayCounts();
+      if(!playsReady || playsError){alert(playsError || 'No se pudo confirmar la cantidad de salidas.');return;}
+    }
     if(!reportRows.length){ alert('No hay datos para imprimir.'); return; }
     const companyName = currentCompany?.nombre_fantasia || currentCompany?.nombre || 'NextWork';
     const companyLogo = currentCompany?.logo_url || '';
@@ -364,7 +458,7 @@
       ? `<img src="${esc(printedLogo)}" alt="${esc(companyName)}">`
       : `<div class="brand-name">${esc(companyName)}</div>`;
     const footerBrand = isNextwork ? 'NextWork' : `${companyName} · NextWork`;
-    const rowsHtml = reportRows.map(r => `<tr><td>${esc(r.cliente)}</td><td>${esc(r.campania)}</td><td>${displayDate(r.desde)} – ${displayDate(r.hasta)}</td><td>${r.pantallas.length ? r.pantallas.map(esc).join(', ') : 'Sin pantalla asignada'}</td><td class="pct">${r.porcentaje}%</td></tr>`).join('');
+    const rowsHtml = reportRows.map(r => `<tr><td>${esc(r.cliente)}</td><td>${esc(r.campania)}</td><td>${displayDate(r.desde)} – ${displayDate(r.hasta)}</td><td>${r.pantallas.length ? r.pantallas.map(esc).join(', ') : 'Sin pantalla asignada'}</td><td class="pct">${r.porcentaje}%</td><td class="pct">${r.plays===null ? (r.unmeasured?'Sin medición individual':'—') : number(r.plays)+(r.unmeasured?' *':'')}</td></tr>`).join('');
     const w = window.open('', '_blank', 'width=1200,height=800');
     if(!w){ alert('El navegador bloqueó la ventana de impresión.'); return; }
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Reporte de Clientes y Campañas</title><style>
@@ -372,7 +466,7 @@
     </style></head><body>
       <div class="head"><div class="brand">${printBrand}</div><div class="title"><h1>Reporte de Clientes y Campañas</h1><p>Sistema de Gestión de Pantallas</p></div></div>
       <div class="filters"><div><strong>Período:</strong> ${esc(currentPeriodLabel())}</div><div><strong>Cliente:</strong> ${esc(selectedText('reportCliente','Todos'))}</div><div><strong>Campaña:</strong> ${esc(selectedText('reportCampania','Todas'))}</div><div><strong>Pantalla:</strong> ${esc(selectedText('reportPantalla','Todas'))}</div></div>
-      <table><thead><tr><th>Cliente</th><th>Campaña</th><th>Vigencia</th><th>Pantallas</th><th>% Salidas</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+      <table><thead><tr><th>Cliente</th><th>Campaña</th><th>Vigencia</th><th>Pantallas</th><th>% Salidas</th><th>Salidas registradas</th></tr></thead><tbody>${rowsHtml}</tbody></table>
       <div class="footer"><span>Reporte generado el ${new Date().toLocaleString('es-AR')}</span><span>${esc(footerBrand)}</span></div>
       <script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script>
     </body></html>`);
