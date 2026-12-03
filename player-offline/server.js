@@ -78,7 +78,7 @@ function normalizeSyncResponse(raw) {
 }
 
 function contentUrl(item) {
-  return item.archivo_url || item.url || item.content_url || item.contenido_url || item.media_url || null;
+  return item.signed_url || item.url || item.content_url || item.contenido_url || item.media_url || item.archivo_url || null;
 }
 function contentType(item) {
   return String(item.tipo_contenido || item.tipo || item.type || 'video').toLowerCase();
@@ -149,7 +149,7 @@ async function syncNow() {
   syncing = true;
   state.lastSyncAt = nowIso();
   try {
-    const raw = await api('sync', { version: 2, capabilities: ['offline-cache', 'queued-logs', 'local-schedule'] }, 15000);
+    const raw = await api('config', { version: 'offline-v2', capabilities: ['offline-cache', 'queued-logs', 'local-schedule'] }, 15000);
     const normalized = normalizeSyncResponse(raw);
     const campaigns = await prepareCampaigns(normalized.campaigns);
     state = {
@@ -177,7 +177,7 @@ async function syncNow() {
 async function heartbeat() {
   try {
     await api('heartbeat', {
-      version: 2,
+      version: 'offline-v2',
       cached_campaigns: state.campaigns.length,
       pending_logs: pendingLogs.length,
       last_successful_sync_at: state.lastSuccessfulSyncAt
@@ -203,13 +203,19 @@ function queueLog(log) {
 
 async function flushLogs() {
   if (!pendingLogs.length) return;
+  // La API actual acepta un registro por petición (action: log).
+  // Se confirma cada envío antes de retirarlo de la cola local.
   const batch = pendingLogs.slice(0, 250);
-  try {
-    await api('logs', { logs: batch, reproducciones: batch }, 15000);
-    pendingLogs = pendingLogs.slice(batch.length);
-    writeJsonAtomic(LOG_FILE, pendingLogs);
-    if (pendingLogs.length) await sleep(150), await flushLogs();
-  } catch {}
+  for (const item of batch) {
+    try {
+      await api('log', { campania_id: item.campania_id || item.campaign_id || item.id, fecha_hora: item.fecha_hora }, 15000);
+      pendingLogs.shift();
+      writeJsonAtomic(LOG_FILE, pendingLogs);
+    } catch (err) {
+      console.warn('Log pendiente; se reintentará: ' + String(err.message || err));
+      return;
+    }
+  }
 }
 
 function json(res, status, body) {
