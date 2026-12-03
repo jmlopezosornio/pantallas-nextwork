@@ -441,10 +441,10 @@
     renderReport();
   }
 
-  async function printReport(){
+  function printReport(){
     if(reportMode==='fechas' && (!playsReady || playsError)){
-      await fetchPlayCounts();
-      if(!playsReady || playsError){alert(playsError || 'No se pudo confirmar la cantidad de salidas.');return;}
+      alert(playsError || 'La consulta de salidas todavía está en curso. Esperá a que termine antes de imprimir.');
+      return;
     }
     if(!reportRows.length){ alert('No hay datos para imprimir.'); return; }
     const companyName = currentCompany?.nombre_fantasia || currentCompany?.nombre || 'NextWork';
