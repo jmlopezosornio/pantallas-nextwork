@@ -28,7 +28,7 @@ function selectedCampaigns(){const ids=new Set(selectedCampaignIds());return cam
 function init(){
  root.innerHTML='<div class="fact-head"><div><span class="kicker">Administración comercial</span><h2>Facturación</h2><p>Borradores de facturación vinculados a clientes y campañas de Arcuva.</p></div><span class="fact-status">PRUEBAS · SIN ARCA</span></div>'+
  '<div class="fact-notice"><strong>Modo borrador.</strong> No genera una factura válida, número fiscal ni CAE. No envía nada a ARCA. Los importes son estimativos; el tratamiento tributario definitivo debe validarse antes de emitir.</div>'+
- '<div class="fact-card fact-arca-status"><div class="fact-arca-header"><div><h3>Conexión ARCA · Homologación</h3><p class="fact-arca-caption">Verifica la preparación del backend. No solicita CAE ni genera facturas.</p></div><div class="fact-arca-actions"><button type="button" class="secondary" id="factCheckARCA">Verificar configuración</button><button type="button" class="secondary" id="factTestWSAA">Probar autenticación WSAA</button><button type="button" class="secondary" id="factWSFEStatus">Estado WSFEv1</button><button type="button" class="secondary" id="factWSFETypes">Tipos de comprobante</button><button type="button" class="secondary" id="factWSFEPoints">Puntos de venta</button></div></div><div id="factARCAResult" role="status">Sin verificar. Las credenciales y el certificado deben configurarse exclusivamente en Supabase.</div></div>'+
+ '<div class="fact-card fact-arca-status"><div class="fact-arca-header"><div><h3>Conexión ARCA · Homologación</h3><p class="fact-arca-caption">Verifica la preparación del backend. No solicita CAE ni genera facturas.</p></div><div class="fact-arca-actions"><button type="button" class="secondary" id="factCheckARCA">Verificar configuración</button><button type="button" class="secondary" id="factTestWSAA">Probar autenticación WSAA</button><button type="button" class="secondary" id="factWSFEStatus">Estado WSFEv1</button><button type="button" class="secondary" id="factWSFETypes">Tipos de comprobante</button><button type="button" class="secondary" id="factWSFEPoints">Puntos de venta</button><button type="button" class="secondary" id="factWSFELast">Último comprobante</button></div></div><div class="fact-arca-grid"><label for="factPtoVta">Punto de venta de prueba</label><input id="factPtoVta" type="number" min="1" max="99999" step="1" value="1"><label for="factCbteTipo">Tipo de comprobante</label><select id="factCbteTipo"><option value="1">Factura A</option><option value="6">Factura B</option><option value="11" selected>Factura C</option></select></div><div id="factARCAResult" role="status">Sin verificar. Las credenciales y el certificado deben configurarse exclusivamente en Supabase.</div></div>'+
  '<div class="fact-layout"><div class="fact-card"><div class="fact-topline"><h3 id="factTitle">Nuevo borrador</h3><span id="factDirty" class="fact-dirty">Nuevo borrador</span><span id="factMessage" role="status"></span></div><div class="fact-grid">'+
  '<label class="fact-field fact-full"><span>Cliente *</span><select id="factCliente"><option value="">Cargando clientes…</option></select></label>'+
  '<div class="fact-client-info fact-full" id="factClienteInfo">Seleccioná un cliente.</div>'+
@@ -54,6 +54,7 @@ function init(){
  $('factSort').addEventListener('change',renderHistory);
  $('factCheckARCA').addEventListener('click',checkARCA);
  $('factTestWSAA').addEventListener('click',testWSAA);
+ $('factWSFELast').addEventListener('click',()=>queryWSFE('wsfe-last','factWSFELast'));
  ['factWSFEStatus','factWSFETypes','factWSFEPoints'].forEach((id,i)=>$(id).addEventListener('click',()=>queryWSFE(['wsfe-dummy','wsfe-types','wsfe-points'][i],id)));
  reset();
  ready=true;
@@ -108,9 +109,11 @@ function preview(){
 }
 async function queryWSFE(action,id){
  const btn=$(id),target=$('factARCAResult');
+ const body={action};
+ if(action==='wsfe-last'){body.ptoVta=Number($('factPtoVta').value);body.cbteTipo=Number($('factCbteTipo').value);if(!Number.isInteger(body.ptoVta)||body.ptoVta<1||body.ptoVta>99999||![1,6,11].includes(body.cbteTipo)){target.textContent='Ingresá un punto de venta válido y un tipo de factura.';return;}}
  btn.disabled=true;target.textContent='Consultando WSFEv1 de homologación…';
  try{
-   const {data,error}=await base.db.functions.invoke('arca-homologacion-arcuva-test',{body:{action}});
+   const {data,error}=await base.db.functions.invoke('arca-homologacion-arcuva-test',{body});
    if(error){
      const context=error.context;
      let diagnostic='';
@@ -127,6 +130,8 @@ async function queryWSFE(action,id){
      const list=data.comprobantes||[];
      target.innerHTML='<strong>Tipos de comprobante ('+list.length+' resultados)</strong>'+
        '<div class="fact-arca-grid">'+list.map(x=>'<span>'+esc(x.id)+'</span><strong>'+esc(x.nombre)+'</strong>').join('')+'</div>';
+   }else if(action==='wsfe-last'){
+     target.innerHTML='<strong>Último comprobante autorizado · Homologación</strong><div class="fact-arca-grid"><span>Punto de venta</span><strong>'+esc(data.ptoVta)+'</strong><span>Tipo de comprobante (código)</span><strong>'+esc(data.cbteTipo)+'</strong><span>Último número autorizado</span><strong>'+esc(String(data.ultimo))+'</strong></div><p>Consulta de lectura. No habilita emisión ni genera comprobantes.</p>';
    }else{
      const list=data.puntos||[];
      target.innerHTML='<strong>Puntos de venta de homologación ('+list.length+')</strong>'+
@@ -162,8 +167,8 @@ async function checkARCA(){
       '<span>Certificado digital</span><strong>'+yes(data.certificadoConfigurado)+'</strong>'+
       '<span>Clave privada (servidor)</span><strong>'+yes(data.clavePrivadaConfigurada)+'</strong>'+
       '<span>CUIT emisor</span><strong>'+yes(data.cuitConfigurado)+'</strong>'+
-      '<span>Autenticación WSAA</span><strong>Pendiente de implementar y probar</strong>'+
-      '<span>Servicio WSFEv1</span><strong>Pendiente de implementar y probar</strong>'+
+      '<span>Autenticación WSAA</span><strong>Implementado · verificar conexión</strong>'+
+      '<span>Servicio WSFEv1</span><strong>Implementado · verificar conexión</strong>'+
       '<span>Emisión fiscal</span><strong>Bloqueada</strong></div><p>'+esc(data.mensaje||'')+'</p>';
  }catch(e){el.textContent='No se pudo verificar el backend de pruebas: '+(e.message||String(e));}
  finally{btn.disabled=false;}
