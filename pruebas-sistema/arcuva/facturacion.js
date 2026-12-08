@@ -28,7 +28,7 @@ function selectedCampaigns(){const ids=new Set(selectedCampaignIds());return cam
 function init(){
  root.innerHTML='<div class="fact-head"><div><span class="kicker">Administración comercial</span><h2>Facturación</h2><p>Borradores de facturación vinculados a clientes y campañas de Arcuva.</p></div><span class="fact-status">PRUEBAS · SIN ARCA</span></div>'+
  '<div class="fact-notice"><strong>Modo borrador.</strong> No genera una factura válida, número fiscal ni CAE. No envía nada a ARCA. Los importes son estimativos; el tratamiento tributario definitivo debe validarse antes de emitir.</div>'+
- '<div class="fact-card fact-arca-status"><div class="fact-arca-header"><div><h3>Conexión ARCA · Homologación</h3><p class="fact-arca-caption">Verifica la preparación del backend. No solicita CAE ni genera facturas.</p></div><div class="fact-arca-actions"><button type="button" class="secondary" id="factCheckARCA">Verificar configuración</button><button type="button" class="secondary" id="factTestWSAA">Probar autenticación WSAA</button><button type="button" class="secondary" id="factWSFEStatus">Estado WSFEv1</button><button type="button" class="secondary" id="factWSFETypes">Tipos de comprobante</button><button type="button" class="secondary" id="factWSFEPoints">Puntos de venta</button><button type="button" class="secondary" id="factWSFELast">Último comprobante</button></div></div><div class="fact-arca-grid"><label for="factPtoVta">Punto de venta de prueba</label><input id="factPtoVta" type="number" min="1" max="99999" step="1" value="1"><label for="factCbteTipo">Tipo de comprobante</label><select id="factCbteTipo"><option value="1">Factura A</option><option value="6">Factura B</option><option value="11" selected>Factura C</option></select></div><div id="factARCAResult" role="status">Sin verificar. Las credenciales y el certificado deben configurarse exclusivamente en Supabase.</div></div>'+
+ '<div class="fact-card fact-arca-status"><div class="fact-arca-header"><div><h3>Conexión ARCA · Homologación</h3><p class="fact-arca-caption">Verifica la preparación del backend. No solicita CAE ni genera facturas.</p></div><div class="fact-arca-actions"><button type="button" class="secondary" id="factCheckARCA">Verificar configuración</button><button type="button" class="secondary" id="factTestWSAA">Probar autenticación WSAA</button><button type="button" class="secondary" id="factWSFEStatus">Estado WSFEv1</button><button type="button" class="secondary" id="factWSFETypes">Tipos de comprobante</button><button type="button" class="secondary" id="factWSFEPoints">Puntos de venta</button><button type="button" class="secondary" id="factWSFELast">Último comprobante</button></div></div><div class="fact-arca-grid"><label for="factPtoVta">Punto de venta de prueba</label><input id="factPtoVta" type="number" min="1" max="99999" step="1" value="1"><label for="factCbteTipo">Tipo de comprobante</label><select id="factCbteTipo"><option value="1">Factura A</option><option value="6">Factura B</option><option value="11" selected>Factura C</option></select></div><div class="fact-arca-grid"><strong>Factura C experimental · SIN VALIDEZ FISCAL</strong><span>Punto 00001 · Consumidor final · Servicio de prueba · $1.000,00</span><button type="button" class="secondary" id="factExpEmit">Solicitar CAE de prueba</button><button type="button" class="secondary" id="factExpRecover">Recuperar comprobante de prueba</button><button type="button" class="secondary" id="factExpStatus">Estado de factura de prueba</button></div><div id="factExpResult" role="status"></div><div id="factARCAResult" role="status">Sin verificar. Las credenciales y el certificado deben configurarse exclusivamente en Supabase.</div></div>'+
  '<div class="fact-layout"><div class="fact-card"><div class="fact-topline"><h3 id="factTitle">Nuevo borrador</h3><span id="factDirty" class="fact-dirty">Nuevo borrador</span><span id="factMessage" role="status"></span></div><div class="fact-grid">'+
  '<label class="fact-field fact-full"><span>Cliente *</span><select id="factCliente"><option value="">Cargando clientes…</option></select></label>'+
  '<div class="fact-client-info fact-full" id="factClienteInfo">Seleccioná un cliente.</div>'+
@@ -54,6 +54,7 @@ function init(){
  $('factSort').addEventListener('change',renderHistory);
  $('factCheckARCA').addEventListener('click',checkARCA);
  $('factTestWSAA').addEventListener('click',testWSAA);
+ ['factExpEmit','factExpRecover','factExpStatus'].forEach((id,i)=>$(id).addEventListener('click',()=>experimentalInvoice(['experimental-emit','experimental-recover','experimental-status'][i])));
  $('factWSFELast').addEventListener('click',()=>queryWSFE('wsfe-last','factWSFELast'));
  ['factWSFEStatus','factWSFETypes','factWSFEPoints'].forEach((id,i)=>$(id).addEventListener('click',()=>queryWSFE(['wsfe-dummy','wsfe-types','wsfe-points'][i],id)));
  reset();
@@ -107,6 +108,20 @@ function preview(){
  $('factTotal').textContent=pesos(t.total);
  updateDirty();
 }
+
+async function experimentalInvoice(action){
+ const target=$('factExpResult'),ids=['factExpEmit','factExpRecover','factExpStatus'];
+ if(action==='experimental-emit'&&!confirm('Solicitar CAE exclusivamente en ARCA HOMOLOGACIÓN para una Factura C experimental de $1.000,00, punto 00001, CUIT personal de pruebas. SIN VALIDEZ FISCAL. ¿Continuar?'))return;
+ ids.forEach(id=>$(id).disabled=true);target.textContent='Procesando operación de homologación…';
+ try{
+ const {data,error}=await base.db.functions.invoke('arca-homologacion-arcuva-test',{body:{action,confirmacion:action==='experimental-emit'?'EMITIR-HOMOLOGACION':undefined}});
+ if(error)throw error;
+ const r=data?.registro,d=r?.respuesta||{},diag=d.diagnosticos||data?.diagnosticos||[];
+ target.textContent=[data?.ok?'':'No se confirmó la operación.',data?.error||data?.mensaje||'',r?'Estado: '+r.estado+' · Comprobante 00001-'+String(r.numero).padStart(8,'0'):'Sin registro informado.',d.cae?'CAE de homologación: '+d.cae+' · Vencimiento: '+d.vencimiento:'',...diag.map(x=>x.codigo+' · '+x.mensaje), 'SIN VALIDEZ FISCAL. Si hay incertidumbre, usar Recuperar; no reenviar.'].filter(Boolean).join(' | ');
+ }catch(e){target.textContent='No se confirmó la operación. Consultar Estado o Recuperar, sin reenviar. '+(e.message||e);}
+ finally{ids.forEach(id=>$(id).disabled=false);}
+}
+
 async function queryWSFE(action,id){
  const btn=$(id),target=$('factARCAResult');
  const body={action};
