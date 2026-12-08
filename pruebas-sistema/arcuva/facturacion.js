@@ -1,4 +1,4 @@
-// ARCUVA / pruebas — borradores comerciales; no realiza solicitudes a ARCA.
+// ARCUVA / pruebas — V16: historial y visualización de homologación.
 (()=>{
 'use strict';
 const base=window.ArcuvaPortalBase,root=document.getElementById('facturacionRoot');
@@ -8,6 +8,7 @@ const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,
 const pesos=n=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(n);
 const money=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
 const dateToday=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
+let expRecord=null,expChecked=false,expBusy=false,qrLoading=null;
 let clients=[],campaigns=[],drafts=[],items=[],currentId=null,ready=false,busy=false,baseline='',isDirty=false;
 function formSnapshot(){return JSON.stringify({cliente:$('factCliente')?.value||'',campanias:selectedCampaignIds(),tipo:$('factTipo')?.value||'',fecha:$('factFecha')?.value||'',items});}
 function rememberSaved(){baseline=formSnapshot();isDirty=false;updateDirty();}
@@ -26,9 +27,10 @@ function optionList(ids=null){
 function selectedCampaigns(){const ids=new Set(selectedCampaignIds());return campaigns.filter(c=>ids.has(c.id));}
 
 function init(){
- root.innerHTML='<div class="fact-head"><div><span class="kicker">Administración comercial</span><h2>Facturación</h2><p>Borradores de facturación vinculados a clientes y campañas de Arcuva.</p></div><span class="fact-status">PRUEBAS · SIN ARCA</span></div>'+
- '<div class="fact-notice"><strong>Modo borrador.</strong> No genera una factura válida, número fiscal ni CAE. No envía nada a ARCA. Los importes son estimativos; el tratamiento tributario definitivo debe validarse antes de emitir.</div>'+
- '<div class="fact-card fact-arca-status"><div class="fact-arca-header"><div><h3>Conexión ARCA · Homologación</h3><p class="fact-arca-caption">Verifica la preparación del backend. No solicita CAE ni genera facturas.</p></div><div class="fact-arca-actions"><button type="button" class="secondary" id="factCheckARCA">Verificar configuración</button><button type="button" class="secondary" id="factTestWSAA">Probar autenticación WSAA</button><button type="button" class="secondary" id="factWSFEStatus">Estado WSFEv1</button><button type="button" class="secondary" id="factWSFETypes">Tipos de comprobante</button><button type="button" class="secondary" id="factWSFEPoints">Puntos de venta</button><button type="button" class="secondary" id="factWSFELast">Último comprobante</button></div></div><div class="fact-arca-grid"><label for="factPtoVta">Punto de venta de prueba</label><input id="factPtoVta" type="number" min="1" max="99999" step="1" value="1"><label for="factCbteTipo">Tipo de comprobante</label><select id="factCbteTipo"><option value="1">Factura A</option><option value="6">Factura B</option><option value="11" selected>Factura C</option></select></div><div class="fact-arca-grid"><strong>Factura C experimental · SIN VALIDEZ FISCAL</strong><span>Punto 00001 · Consumidor final · Servicio de prueba · $1.000,00</span><button type="button" class="secondary" id="factExpEmit">Solicitar CAE de prueba</button><button type="button" class="secondary" id="factExpRecover">Recuperar comprobante de prueba</button><button type="button" class="secondary" id="factExpStatus">Estado de factura de prueba</button></div><div id="factExpResult" role="status"></div><div id="factARCAResult" role="status">Sin verificar. Las credenciales y el certificado deben configurarse exclusivamente en Supabase.</div></div>'+
+ root.innerHTML='<div class="fact-head"><div><span class="kicker">Administración comercial</span><h2>Facturación</h2><p>Borradores de facturación vinculados a clientes y campañas de Arcuva.</p></div><span class="fact-status">PRUEBAS · HOMOLOGACIÓN · V16</span></div>'+
+ '<div class="fact-notice"><strong>Modo borrador.</strong> No genera una factura válida, número fiscal ni CAE. Los borradores no se envían a ARCA. La emisión experimental es exclusivamente de homologación. Los importes son estimativos; el tratamiento tributario definitivo debe validarse antes de emitir.</div>'+
+ '<div class="fact-card fact-arca-status"><div class="fact-arca-header"><div><h3>Conexión ARCA · Homologación</h3><p class="fact-arca-caption">Consultas y comprobante experimental de homologación. Sin validez fiscal.</p></div><div class="fact-arca-actions"><button type="button" class="secondary" id="factCheckARCA">Verificar configuración</button><button type="button" class="secondary" id="factTestWSAA">Probar autenticación WSAA</button><button type="button" class="secondary" id="factWSFEStatus">Estado WSFEv1</button><button type="button" class="secondary" id="factWSFETypes">Tipos de comprobante</button><button type="button" class="secondary" id="factWSFEPoints">Puntos de venta</button><button type="button" class="secondary" id="factWSFELast">Último comprobante</button></div></div><div class="fact-arca-grid"><label for="factPtoVta">Punto de venta de prueba</label><input id="factPtoVta" type="number" min="1" max="99999" step="1" value="1"><label for="factCbteTipo">Tipo de comprobante</label><select id="factCbteTipo"><option value="1">Factura A</option><option value="6">Factura B</option><option value="11" selected>Factura C</option></select></div><div class="fact-arca-grid"><strong>Factura C experimental · SIN VALIDEZ FISCAL</strong><span>Punto 00001 · Consumidor final · Servicio de prueba · $1.000,00</span><button type="button" class="secondary" id="factExpEmit" disabled>Solicitar CAE de prueba</button><button type="button" class="secondary" id="factExpRecover">Recuperar comprobante de prueba</button><button type="button" class="secondary" id="factExpStatus">Estado de factura de prueba</button></div><div id="factExpResult" role="status"></div><div id="factARCAResult" role="status">Sin verificar. Las credenciales y el certificado deben configurarse exclusivamente en Supabase.</div></div>'+
+ '<div class="fact-card fact-history" style="margin:0 0 20px"><div class="fact-topline"><h3>Comprobantes autorizados · Homologación</h3><button type="button" class="secondary" id="factExpRefresh">Actualizar</button></div><div id="factExpHistory" class="fact-history-list">Consultando…</div></div>'+
  '<div class="fact-layout"><div class="fact-card"><div class="fact-topline"><h3 id="factTitle">Nuevo borrador</h3><span id="factDirty" class="fact-dirty">Nuevo borrador</span><span id="factMessage" role="status"></span></div><div class="fact-grid">'+
  '<label class="fact-field fact-full"><span>Cliente *</span><select id="factCliente"><option value="">Cargando clientes…</option></select></label>'+
  '<div class="fact-client-info fact-full" id="factClienteInfo">Seleccioná un cliente.</div>'+
@@ -47,13 +49,14 @@ function init(){
  $('factFecha').addEventListener('input',preview);
  $('factAddItem').addEventListener('click',()=>{if(items.length>=30)return message('Máximo 30 conceptos.',true);items.push(blankItem());renderItems();});
  $('factSave').addEventListener('click',save);
- $('factPrint').addEventListener('click',printDraft);
+ $('factPrint').addEventListener('click',()=>printDraft());
  $('factNew').addEventListener('click',()=>{if(allowReplace())reset();});
  $('factRefresh').addEventListener('click',loadDrafts);
  $('factSearch').addEventListener('input',renderHistory);
  $('factSort').addEventListener('change',renderHistory);
  $('factCheckARCA').addEventListener('click',checkARCA);
  $('factTestWSAA').addEventListener('click',testWSAA);
+ $('factExpRefresh').addEventListener('click',()=>experimentalInvoice('experimental-status'));
  ['factExpEmit','factExpRecover','factExpStatus'].forEach((id,i)=>$(id).addEventListener('click',()=>experimentalInvoice(['experimental-emit','experimental-recover','experimental-status'][i])));
  $('factWSFELast').addEventListener('click',()=>queryWSFE('wsfe-last','factWSFELast'));
  ['factWSFEStatus','factWSFETypes','factWSFEPoints'].forEach((id,i)=>$(id).addEventListener('click',()=>queryWSFE(['wsfe-dummy','wsfe-types','wsfe-points'][i],id)));
@@ -109,17 +112,41 @@ function preview(){
  updateDirty();
 }
 
+function validExperimental(r){
+ return r?.estado==='autorizado'&&Number(r.numero)===1&&/^\d{8}$/.test(String(r.fecha))&&/^\d{14}$/.test(String(r.respuesta?.cae))&&/^\d{8}$/.test(String(r.respuesta?.vencimiento));
+}
+function isoExperimental(v){return String(v).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');}
+function loadLocalQR(){
+ if(typeof window.qrcode==='function')return Promise.resolve();
+ if(!qrLoading)qrLoading=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.src=new URL('./qrcode-local.js',document.baseURI).href;
+  script.onload=()=>typeof window.qrcode==='function'?resolve():reject(Error('Biblioteca QR no disponible.'));
+  script.onerror=()=>{script.remove();reject(Error('No se pudo cargar la biblioteca QR local.'));};
+  document.head.appendChild(script);
+ }).catch(e=>{qrLoading=null;throw e;});
+ return qrLoading;
+}
+function renderExperimental(){
+ const box=$('factExpHistory'),r=expRecord;
+ if(!validExperimental(r)){box.textContent=expChecked?(r?'Registro sin autorización completa. Consultá o recuperá el comprobante.':'No hay comprobantes autorizados.'):'No se pudo verificar el historial. Presioná Actualizar.';return;}
+ box.innerHTML='<div class="fact-draft"><div class="fact-draft-meta"><strong>Factura C · 00001-'+esc(String(r.numero).padStart(8,'0'))+' · Autorizada en homologación</strong><small>'+esc(isoExperimental(r.fecha))+' · CAE '+esc(r.respuesta.cae)+' · '+(r.respuesta.recuperado?'Recuperada desde ARCA · ':'')+'SIN VALIDEZ FISCAL</small><span class="fact-draft-total">'+esc(pesos(1000))+'</span></div><div class="fact-draft-actions"><button class="secondary" type="button" id="factExpPrint" disabled>Ver / Imprimir / PDF</button></div></div>';
+ const btn=$('factExpPrint');btn.addEventListener('click',()=>printDraft(r));
+ loadLocalQR().then(()=>{btn.disabled=false;}).catch(e=>{const msg=document.createElement('small');msg.textContent=e.message+' Presioná Actualizar para reintentar.';box.appendChild(msg);});
+}
 async function experimentalInvoice(action){
+ if(expBusy)return;
  const target=$('factExpResult'),ids=['factExpEmit','factExpRecover','factExpStatus'];
  if(action==='experimental-emit'&&!confirm('Solicitar CAE exclusivamente en ARCA HOMOLOGACIÓN para una Factura C experimental de $1.000,00, punto 00001, CUIT personal de pruebas. SIN VALIDEZ FISCAL. ¿Continuar?'))return;
- ids.forEach(id=>$(id).disabled=true);target.textContent='Procesando operación de homologación…';
+ expBusy=true;ids.forEach(id=>$(id).disabled=true);$('factExpRefresh').disabled=true;target.textContent='Procesando operación de homologación…';
  try{
  const {data,error}=await base.db.functions.invoke('arca-homologacion-arcuva-test',{body:{action,confirmacion:action==='experimental-emit'?'EMITIR-HOMOLOGACION':undefined}});
  if(error)throw error;
  const r=data?.registro,d=r?.respuesta||{},diag=d.diagnosticos||data?.diagnosticos||[];
+ if(data?.ok===true||r){expRecord=r||null;expChecked=true;}else{expChecked=false;expRecord=null;}
  target.textContent=[data?.ok?'':'No se confirmó la operación.',data?.error||data?.mensaje||'',r?'Estado: '+r.estado+' · Comprobante 00001-'+String(r.numero).padStart(8,'0'):'Sin registro informado.',d.cae?'CAE de homologación: '+d.cae+' · Vencimiento: '+d.vencimiento:'',...diag.map(x=>x.codigo+' · '+x.mensaje), 'SIN VALIDEZ FISCAL. Si hay incertidumbre, usar Recuperar; no reenviar.'].filter(Boolean).join(' | ');
- }catch(e){target.textContent='No se confirmó la operación. Consultar Estado o Recuperar, sin reenviar. '+(e.message||e);}
- finally{ids.forEach(id=>$(id).disabled=false);}
+ }catch(e){expChecked=false;expRecord=null;target.textContent='No se confirmó la operación. Consultar Estado o Recuperar, sin reenviar. '+(e.message||e);}
+ finally{expBusy=false;ids.forEach(id=>$(id).disabled=false);$('factExpRefresh').disabled=false;$('factExpEmit').disabled=!expChecked||!!expRecord;renderExperimental();}
 }
 
 async function queryWSFE(action,id){
@@ -272,30 +299,39 @@ async function discard(id){
  if(error){message('No se pudo descartar: '+error.message,true);return;}
  if(currentId===id)reset();await loadDrafts();
 }
-function printDraft(){
- const warning=valid();if(warning){message(warning,true);return;}
- const client=clients.find(c=>c.id===$('factCliente').value);
- const selected=selectedCampaigns();
- const values=totals(),type=$('factTipo').value,date=$('factFecha').value;
+function printDraft(record=null){
+ const experimental=record!==null;
+ if(experimental&&!validExperimental(record)){message('Registro de homologación incompleto.',true);return;}
+ const warning=experimental?'':valid();if(warning){message(warning,true);return;}
+ const client=experimental?{nombre:'Consumidor final',condicion_iva:'Consumidor final'}:clients.find(c=>c.id===$('factCliente').value);
+ const selected=experimental?[]:selectedCampaigns();
+ const values=experimental?{net:1000,total:1000}:totals(),type=experimental?'C':$('factTipo').value,date=experimental?isoExperimental(record.fecha):$('factFecha').value;
+ const printItems=experimental?[{concepto:'Servicio de prueba',cantidad:1,precio:1000,iva:0}]:items;
+ let qr='';
+ if(experimental){try{
+  // Datos del único comprobante experimental definido por el backend. No hay emisión aquí.
+  const payload={ver:1,fecha:date,cuit:20293999067,ptoVta:1,tipoCmp:11,nroCmp:Number(record.numero),importe:1000,moneda:'PES',ctz:1,tipoCodAut:'E',codAut:Number(record.respuesta.cae)};
+  const code=window.qrcode(0,'M');code.addData('https://www.arca.gob.ar/fe/qr/?p='+encodeURIComponent(btoa(JSON.stringify(payload))));code.make();qr=code.createDataURL(4,16);
+ }catch(e){message('No se pudo generar el QR local. Actualizá el historial.',true);return;}}
  const logo=$('sidebarLogo')?.currentSrc||$('sidebarLogo')?.src||'';
- const logoSafe=/^https:\/\/qkstdmskuiclbcrncfun\.supabase\.co\/storage\/v1\/object\/public\/company-branding\//i.test(logo)?logo:'';
+ const logoSafe=!experimental&&/^https:\/\/qkstdmskuiclbcrncfun\.supabase\.co\/storage\/v1\/object\/public\/company-branding\//i.test(logo)?logo:'';
  // Datos fiscales no suministrados: nunca se inventan domicilio, CAE, número ni QR.
- const issuer={name:'ARCUVA',cuit:'30-71680941-9',iva:'Responsable Inscripto'};
+ const issuer=experimental?{name:'Emisor personal de homologación',cuit:'20-29399906-7',iva:'No verificada · prueba'}:{name:'ARCUVA',cuit:'30-71680941-9',iva:'Responsable Inscripto'};
  const show=v=>esc(String(v??'').trim()||'No informado');
  const showDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)?v.slice(8,10)+'/'+v.slice(5,7)+'/'+v.slice(0,4):show(v);
  const taxGroups=new Map();
- for(const item of items){
+ for(const item of printItems){
    const rate=Number(item.iva);
    const net=money(Number(item.cantidad)*Number(item.precio));
    taxGroups.set(rate,money((taxGroups.get(rate)||0)+money(net*rate/100)));
  }
- const taxRows=[...taxGroups.entries()].sort((a,b)=>b[0]-a[0]).map(([rate,tax])=>'<div class="total-row"><span>Importe IVA ('+esc(String(rate).replace('.',','))+' %)</span><strong>'+esc(pesos(tax))+'</strong></div>').join('');
- const rows=items.map(item=>{
+ const taxRows=experimental?'':[...taxGroups.entries()].sort((a,b)=>b[0]-a[0]).map(([rate,tax])=>'<div class="total-row"><span>Importe IVA ('+esc(String(rate).replace('.',','))+' %)</span><strong>'+esc(pesos(tax))+'</strong></div>').join('');
+ const rows=printItems.map(item=>{
    const subtotal=money(Number(item.cantidad)*Number(item.precio));
-   return '<tr><td>'+show(item.concepto)+'</td><td class="num">'+show(item.cantidad)+'</td><td class="num">'+esc(pesos(item.precio))+'</td><td class="num">'+esc(String(item.iva).replace('.',','))+' %</td><td class="num">'+esc(pesos(subtotal))+'</td></tr>';
+   return '<tr><td>'+show(item.concepto)+'</td><td class="num">'+show(item.cantidad)+'</td><td class="num">'+esc(pesos(item.precio))+'</td><td class="num">'+(experimental?'—':esc(String(item.iva).replace('.',','))+' %')+'</td><td class="num">'+esc(pesos(subtotal))+'</td></tr>';
  }).join('');
  const html='<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
- '<title>Borrador Arcuva - '+esc(client.nombre)+'</title>'+
+ '<title>'+(experimental?'Homologacion-Factura-C-00001-00000001':'Borrador Arcuva - '+esc(client.nombre))+'</title>'+
  '<style>'+
  '@page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{margin:0;background:#eef1f4;font-family:Arial,Helvetica,sans-serif;color:#171717;font-size:11px;line-height:1.36}'+
  '.toolbar{max-width:210mm;margin:16px auto 10px;display:flex;justify-content:space-between;align-items:center;gap:14px;font-size:12px}'+
@@ -317,13 +353,13 @@ function printDraft(){
  '@media screen and (max-width:820px){.sheet{width:100%;min-height:0;padding:24px 15px}.header{grid-template-columns:1fr 60px 1fr;gap:9px}.receipt h1{font-size:17px}.customer-grid{grid-template-columns:1fr}.totals{width:100%}.details{overflow-x:auto}.details table{min-width:590px}.toolbar{padding:0 14px}}'+
  '.toolbar{flex-wrap:wrap}.toolbar [hidden]{display:none!important}.toolbar a{display:inline-block;border:1px solid #1e3c5e;border-radius:5px;padding:10px 12px;color:#1e3c5e;text-decoration:none;font-weight:bold}.toolbar button:disabled{opacity:.6}.toolbar #pdfStatus{flex-basis:100%;font-size:12px}.pdf-export .sheet{width:210mm!important;min-height:291mm!important;margin:0!important;padding:12mm!important;box-shadow:none!important}.pdf-export .header{grid-template-columns:1fr 66px 1fr;gap:16px}.pdf-export .receipt h1{font-size:22px}.pdf-export .customer-grid{grid-template-columns:1fr 1fr}.pdf-export .totals{width:48%}.pdf-export .details{overflow:visible}.pdf-export .details table{min-width:0}'+
  '@media print{html,body{background:#fff}.toolbar{display:none}.sheet{margin:0;width:auto;min-height:267mm;padding:0;box-shadow:none}.header,.section,.totals,.footer{break-inside:avoid}.details tr{break-inside:avoid}.spacer{min-height:10px}}'+
- '</style></head><body><div class="toolbar"><strong>Vista previa de borrador · Arcuva</strong><button type="button" id="pdfGenerate">Generar PDF</button><button type="button" id="nativePrint">Imprimir</button><a id="pdfOpen" target="_blank" rel="noopener" hidden>Abrir PDF</a><a id="pdfDownload" hidden>Descargar PDF</a><button type="button" id="pdfShare" hidden>Compartir / Guardar PDF</button><span id="pdfStatus" role="status" aria-live="polite"></span></div>'+
- '<main class="sheet"><header class="header"><div class="brand">'+(logoSafe?'<img src="'+esc(logoSafe)+'" alt="Logo oficial de Arcuva">':'<strong>ARCUVA</strong>')+
+ '</style></head><body><div class="toolbar"><strong>'+(experimental?'Factura C · Homologación · Sin validez fiscal':'Vista previa de borrador · Arcuva')+'</strong><button type="button" id="pdfGenerate">Generar PDF</button><button type="button" id="nativePrint">Imprimir</button><a id="pdfOpen" target="_blank" rel="noopener" hidden>Abrir PDF</a><a id="pdfDownload" hidden>Descargar PDF</a><button type="button" id="pdfShare" hidden>Compartir / Guardar PDF</button><span id="pdfStatus" role="status" aria-live="polite"></span></div>'+
+ '<main class="sheet"><header class="header"><div class="brand">'+(logoSafe?'<img src="'+esc(logoSafe)+'" alt="Logo oficial de Arcuva">':'<strong>'+(experimental?'NEXTWORK · PRUEBAS':'ARCUVA')+'</strong>')+
  '<div class="data-line"><b>Emisor:</b> '+issuer.name+'</div><div class="data-line"><b>CUIT:</b> '+issuer.cuit+'</div><div class="data-line"><b>IVA:</b> '+issuer.iva+'</div>'+
  '<div class="data-line"><b>Domicilio fiscal:</b> Pendiente de configuración</div></div>'+
- '<div class="type"><strong>'+esc(type)+'</strong><small>Código '+(type==='A'?'01':'06')+'</small></div>'+
- '<div class="receipt"><h1>FACTURA</h1><h2>Modelo de borrador</h2>'+
- '<div class="data-line"><b>Punto de venta:</b> No asignado</div><div class="data-line"><b>Comprobante N.º:</b> No asignado</div>'+
+ '<div class="type"><strong>'+esc(type)+'</strong><small>Código '+(experimental?'011':type==='A'?'01':'06')+'</small></div>'+
+ '<div class="receipt"><h1>FACTURA</h1><h2>'+(experimental?'HOMOLOGACIÓN · SIN VALIDEZ FISCAL':'Modelo de borrador')+'</h2>'+
+ '<div class="data-line"><b>Punto de venta:</b> '+(experimental?'00001':'No asignado')+'</div><div class="data-line"><b>Comprobante N.º:</b> '+(experimental?'00000001':'No asignado')+'</div>'+
  '<div class="data-line"><b>Fecha:</b> '+showDate(date)+'</div></div></header>'+
  '<section class="section"><div class="section-title">Datos del cliente</div><div class="customer-grid"><div>'+
  '<div class="data-line"><b>Cliente:</b> '+show(client.nombre)+'</div><div class="data-line"><b>Razón social:</b> '+show(client.razon_social)+'</div>'+
@@ -335,12 +371,13 @@ function printDraft(){
  '<tbody>'+rows+'</tbody></table>'+(selected.length?'<div class="campaign-note">Campañas asociadas: '+selected.map(c=>show(c.campania)).join(' · ')+'</div>':'')+'</section>'+
  '<section class="totals"><div class="total-row"><span>Subtotal</span><strong>'+esc(pesos(values.net))+'</strong></div><div class="total-row"><span>Subtotal Neto</span><strong>'+esc(pesos(values.net))+'</strong></div>'+taxRows+
  '<div class="total-row grand"><span>Importe Total</span><strong>'+esc(pesos(values.total))+'</strong></div></section>'+
- '<div class="spacer"></div><footer class="footer"><div class="footer-grid"><div class="qr-placeholder">QR disponible solo con comprobante autorizado</div>'+
- '<div><p><b>CAE:</b> No emitido</p><p><b>Vencimiento CAE:</b> No corresponde</p>'+
- '<p>Estos datos se completarán únicamente después de recibir autorización de ARCA.</p></div></div>'+
- '<p class="nonfiscal">BORRADOR – SIN VALIDEZ FISCAL</p></footer></main></body></html>';
+ '<div class="spacer"></div><footer class="footer"><div class="footer-grid">'+(experimental?'<img alt="QR de homologación" width="98" height="98" src="'+esc(qr)+'">':'<div class="qr-placeholder">QR disponible solo con comprobante autorizado</div>')+
+ '<div><p><b>CAE:</b> '+(experimental?esc(record.respuesta.cae):'No emitido')+'</p><p><b>Vencimiento CAE:</b> '+(experimental?showDate(isoExperimental(record.respuesta.vencimiento)):'No corresponde')+'</p>'+
+ '<p>'+(experimental?'Autorizado en homologación. El QR no acredita validez fiscal en producción.':'Estos datos se completarán únicamente después de recibir autorización de ARCA.')+'</p></div></div>'+
+ '<p class="nonfiscal">'+(experimental?'HOMOLOGACIÓN – SIN VALIDEZ FISCAL':'BORRADOR – SIN VALIDEZ FISCAL')+'</p></footer></main></body></html>';
  const previewScript="(function(){\n const $=id=>document.getElementById(id);\n const status=$('pdfStatus'),generate=$('pdfGenerate'),open=$('pdfOpen'),share=$('pdfShare');\n let file=null,objectUrl=null,loading=null;\n function loadLibrary(){\n  if(typeof window.html2pdf==='function')return Promise.resolve();\n  if(!loading)loading=new Promise((resolve,reject)=>{\n   const s=document.createElement('script');\n   s.src='https://cdn.jsdelivr.net/npm/html2pdf.js@0.14.0/dist/html2pdf.bundle.min.js';\n   s.crossOrigin='anonymous';\n   s.onload=()=>typeof window.html2pdf==='function'?resolve():reject(Error('Biblioteca PDF no disponible.'));\n   s.onerror=()=>{s.remove();reject(Error('No se pudo cargar el generador PDF. Revisá la conexión.'));};\n   document.head.appendChild(s);\n  }).catch(e=>{loading=null;throw e;});\n  return loading;\n }\n $('nativePrint').addEventListener('click',()=>window.print());\n generate.addEventListener('click',async()=>{\n  generate.disabled=true;status.textContent='Generando PDF…';\n  const sheet=document.querySelector('.sheet');\n  try{\n   await loadLibrary();\n   await Promise.all([...sheet.querySelectorAll('img')].map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve()));\n   document.documentElement.classList.add('pdf-export');\n   const worker=window.html2pdf().set({\n    margin:0,filename:'Borrador-Arcuva.pdf',image:{type:'jpeg',quality:0.97},\n    html2canvas:{scale:1.5,useCORS:true,backgroundColor:'#ffffff',windowWidth:1000,scrollX:0,scrollY:0},\n    jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},\n    pagebreak:{mode:['css'],avoid:['.header','.section','.details tr','.totals','.footer']}\n   }).from(sheet).toCanvas();\n   const canvas=await worker.get('canvas');\n   const pdf=await worker.toPdf().get('pdf');\n   // html2pdf rounds the A4 slice height down to whole pixels. Remove only trailing slices that contain no visible content.\n   const pageSize=await worker.get('pageSize');\n   const sliceHeight=Math.floor(canvas.width*pageSize.inner.ratio);\n   if(sliceHeight>0&&pdf.getNumberOfPages()>1){\n    try{\n     const ctx=canvas.getContext('2d');\n     while(pdf.getNumberOfPages()>1){\n      const n=pdf.getNumberOfPages(),y=(n-1)*sliceHeight;\n      const h=Math.min(sliceHeight,canvas.height-y);\n      let blank=true;\n      for(let dy=0;dy<h&&blank;dy+=128){\n       const pixels=ctx.getImageData(0,y+dy,canvas.width,Math.min(128,h-dy)).data;\n       for(let i=0;i<pixels.length;i+=4){\n        if(pixels[i+3]>0&&(pixels[i]<250||pixels[i+1]<250||pixels[i+2]<250)){blank=false;break;}\n       }\n      }\n      if(!blank)break;\n      pdf.deletePage(n);\n     }\n    }catch(e){console.warn('No se pudo verificar la última página PDF.',e);}\n   }\n   const blob=pdf.output('blob');\n   if(!blob||blob.size<100)throw Error('No se generó un archivo válido.');\n   const filename='Borrador-Arcuva-'+document.title.replace(/^Borrador Arcuva - /,'').replace(/[^\\p{L}\\p{N}_-]+/gu,'-').slice(0,80)+'.pdf';\n   if(objectUrl)URL.revokeObjectURL(objectUrl);\n   objectUrl=URL.createObjectURL(blob);\n   file=typeof File==='function'?new File([blob],filename,{type:'application/pdf'}):null;\n   open.href=objectUrl;open.hidden=false;\n   $('pdfDownload').href=objectUrl;$('pdfDownload').download=filename;$('pdfDownload').hidden=false;\n   share.hidden=!(file&&navigator.share&&navigator.canShare&&navigator.canShare({files:[file]}));\n   status.textContent='PDF listo. Abrilo, descargalo o compartilo para guardar en Archivos.';\n  }catch(e){status.textContent='No se pudo generar el PDF: '+(e.message||e)+'. Podés intentar imprimir desde el navegador.';}\n  finally{document.documentElement.classList.remove('pdf-export');generate.disabled=false;}\n });\n share.addEventListener('click',async()=>{\n  if(!file)return;\n  try{await navigator.share({files:[file],title:'Borrador Arcuva'});}\n  catch(e){if(e.name!=='AbortError')status.textContent='No se pudo compartir. Usá Abrir PDF o Descargar PDF.';}\n });\n})();";
- const previewHtml=html.replace('</body>','<script>'+previewScript+'</'+'script></body>');
+ const script=experimental?previewScript.replaceAll('Borrador-Arcuva','Homologacion-Factura-C').replaceAll('Borrador Arcuva','Homologación Factura C'):previewScript;
+ const previewHtml=html.replace('</body>','<script>'+script+'</'+'script></body>');
  const url=URL.createObjectURL(new Blob([previewHtml],{type:'text/html;charset=utf-8'}));
  const windowRef=window.open(url,'_blank');
  if(windowRef){try{windowRef.opener=null;}catch{}}
@@ -353,6 +390,7 @@ function printDraft(){
 }
 window.addEventListener('arcuva-page-facturacion',async()=>{
  if(!base.getProfile())return;if(!ready)init();
+ experimentalInvoice('experimental-status');
  try{await loadClients();await loadDrafts();}catch(e){message('No se pudieron cargar los datos: '+(e.message||e),true);}
 });
 })();
