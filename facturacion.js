@@ -1,0 +1,447 @@
+// ARCUVA / pruebas — V17.1: preparación personal de Factura C, sin emisión variable.
+(()=>{
+'use strict';
+const base=window.ArcuvaPortalBase,root=document.getElementById('facturacionRoot');
+if(!base||!root)return;
+const EMP='b59ddc55-40f0-48d0-842a-2bee9ea26a41',TABLE='pruebas_arcuva_facturacion_borradores';
+const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pesos=n=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(n);
+const money=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
+const dateToday=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
+let expRecord=null,expChecked=false,expBusy=false,qrLoading=null;
+let clients=[],campaigns=[],drafts=[],items=[],currentId=null,ready=false,busy=false,baseline='',isDirty=false;
+function formSnapshot(){return JSON.stringify({cliente:$('factCliente')?.value||'',campanias:selectedCampaignIds(),tipo:$('factTipo')?.value||'',fecha:$('factFecha')?.value||'',items});}
+function rememberSaved(){baseline=formSnapshot();isDirty=false;updateDirty();}
+function updateDirty(){if(!ready)return;isDirty=formSnapshot()!==baseline;const indicator=$('factDirty');if(indicator){indicator.textContent=isDirty?'Cambios sin guardar':currentId?'Borrador guardado':'Nuevo borrador';indicator.classList.toggle('pending',isDirty);} }
+function allowReplace(){return !isDirty||confirm('Tenés cambios sin guardar. Si continuás se perderán. ¿Querés continuar?');}
+function blankItem(){return {concepto:'Servicio de publicidad en pantalla LED',cantidad:1,precio:100000,iva:21};}
+function selectedCampaignIds(){return [...document.querySelectorAll('#factCampanias input[data-campaign-id]:checked')].map(el=>el.dataset.campaignId);}
+function optionList(ids=null){
+ const clientId=$('factCliente')?.value||'';
+ const preserve=new Set(Array.isArray(ids)?ids:selectedCampaignIds());
+ campaigns=(base.getModel()?.campaigns||[]).filter(c=>c.cliente_id===clientId&&c.eliminada!==true);
+ const el=$('factCampanias');if(!el)return;
+ el.innerHTML=campaigns.length?campaigns.map(c=>'<label class="fact-campaign-option"><input type="checkbox" data-campaign-id="'+esc(c.id)+'" '+(preserve.has(c.id)?'checked':'')+'><span>'+esc(c.campania||'Campaña sin nombre')+'</span></label>').join(''):'<span class="fact-campaign-empty">Este cliente no tiene campañas disponibles para vincular.</span>';
+ el.querySelectorAll('input[data-campaign-id]').forEach(input=>input.addEventListener('change',preview));
+}
+function selectedCampaigns(){const ids=new Set(selectedCampaignIds());return campaigns.filter(c=>ids.has(c.id));}
+
+function init(){
+ root.innerHTML='<div class="fact-head"><div><span class="kicker">Administración comercial</span><h2>Facturación</h2><p>Borradores de facturación vinculados a clientes y campañas de Arcuva.</p></div><span class="fact-status">PRUEBAS · HOMOLOGACIÓN · V17.1</span></div>'+
+ '<div class="fact-notice"><strong>Modo borrador.</strong> No genera una factura válida, número fiscal ni CAE. Los borradores no se envían a ARCA. La emisión experimental es exclusivamente de homologación. Los importes son estimativos; el tratamiento tributario definitivo debe validarse antes de emitir.</div>'+
+ '<div class="fact-card fact-arca-status"><div class="fact-arca-header"><div><h3>Conexión ARCA · Homologación</h3><p class="fact-arca-caption">Consultas y comprobante experimental de homologación. Sin validez fiscal.</p></div><div class="fact-arca-actions"><button type="button" class="secondary" id="factCheckARCA">Verificar configuración</button><button type="button" class="secondary" id="factTestWSAA">Probar autenticación WSAA</button><button type="button" class="secondary" id="factWSFEStatus">Estado WSFEv1</button><button type="button" class="secondary" id="factWSFETypes">Tipos de comprobante</button><button type="button" class="secondary" id="factWSFEPoints">Puntos de venta</button><button type="button" class="secondary" id="factWSFELast">Último comprobante</button></div></div><div class="fact-arca-grid"><label for="factPtoVta">Punto de venta de prueba</label><input id="factPtoVta" type="number" min="1" max="99999" step="1" value="1"><label for="factCbteTipo">Tipo de comprobante</label><select id="factCbteTipo"><option value="1">Factura A</option><option value="6">Factura B</option><option value="11" selected>Factura C</option></select></div><div class="fact-arca-grid"><strong>Factura C experimental · SIN VALIDEZ FISCAL</strong><span>Punto 00001 · Consumidor final · Servicio de prueba · $1.000,00</span><button type="button" class="secondary" id="factExpEmit" disabled>Solicitar CAE de prueba</button><button type="button" class="secondary" id="factExpRecover">Recuperar comprobante de prueba</button><button type="button" class="secondary" id="factExpStatus">Estado de factura de prueba</button></div><div id="factExpResult" role="status"></div><div id="factARCAResult" role="status">Sin verificar. Las credenciales y el certificado deben configurarse exclusivamente en Supabase.</div></div>'+
+ '<div class="fact-card fact-history" style="margin:0 0 20px"><div class="fact-topline"><h3>Comprobantes autorizados · Homologación</h3><button type="button" class="secondary" id="factExpRefresh">Actualizar</button></div><div id="factExpHistory" class="fact-history-list">Consultando…</div></div>'+
+ '<div id="factPersonalRoot"></div>'+
+ '<div class="fact-layout"><div class="fact-card"><div class="fact-topline"><h3 id="factTitle">Nuevo borrador</h3><span id="factDirty" class="fact-dirty">Nuevo borrador</span><span id="factMessage" role="status"></span></div><div class="fact-grid">'+
+ '<label class="fact-field fact-full"><span>Cliente *</span><select id="factCliente"><option value="">Cargando clientes…</option></select></label>'+
+ '<div class="fact-client-info fact-full" id="factClienteInfo">Seleccioná un cliente.</div>'+
+ '<div class="fact-field fact-full"><span>Campañas asociadas (opcional · podés elegir varias)</span><div id="factCampanias" class="fact-campaign-picker" role="group" aria-label="Campañas del cliente"></div></div>'+
+ '<label class="fact-field"><span>Tipo orientativo</span><select id="factTipo"><option value="A">Factura A</option><option value="B">Factura B</option></select></label>'+
+ '<label class="fact-field"><span>Fecha de borrador</span><input id="factFecha" type="date"></label>'+
+ '</div><div class="fact-items-head"><h3>Conceptos</h3><button type="button" class="secondary" id="factAddItem">+ Agregar concepto</button></div>'+
+ '<div id="factItems"></div><div class="fact-actions"><button class="primary" type="button" id="factSave">Guardar borrador</button><button class="secondary" type="button" id="factPrint">Imprimir / PDF</button><button class="secondary" type="button" id="factNew">Nuevo</button></div></div>'+
+ '<aside class="fact-card fact-preview"><div class="fact-preview-top"><span>VISTA PREVIA · SIN VALIDEZ FISCAL</span><strong id="factPreviewType">TIPO A</strong></div><h3>ARCUVA</h3><p>Responsable Inscripto · Sin autorización de ARCA</p><hr>'+
+ '<div class="fact-preview-data"><span>Cliente / Razón social</span><strong id="factPreviewClient">—</strong></div><div class="fact-preview-data"><span>CUIT</span><strong id="factPreviewCuit">—</strong></div><div class="fact-preview-data"><span>Condición IVA</span><strong id="factPreviewIVACond">—</strong></div><div class="fact-preview-data" id="factPreviewCampaignRow" hidden><span>Campañas</span><strong id="factPreviewCampaign">—</strong></div><div id="factPreviewRows"></div><hr>'+
+ '<div class="fact-preview-data"><span>Subtotal</span><strong id="factSubtotal">—</strong></div><div class="fact-preview-data"><span>Subtotal Neto</span><strong id="factNet">—</strong></div><div id="factTaxLines"></div>'+
+ '<div class="fact-total"><span>Importe Total</span><strong id="factTotal">—</strong></div><p class="fact-disclaimer">NO VÁLIDO COMO FACTURA. Sin CAE, numeración ni autorización de ARCA. No incluye percepciones, retenciones ni regímenes especiales.</p></aside></div>'+
+ '<div class="fact-card fact-history"><div class="fact-items-head"><h3>Borradores guardados</h3><button class="secondary" type="button" id="factRefresh">Actualizar lista</button></div><div class="fact-history-tools"><label class="fact-field"><span>Buscar por cliente, CUIT o concepto</span><input type="search" id="factSearch" placeholder="Buscar borrador…"></label><label class="fact-field"><span>Orden</span><select id="factSort"><option value="recent">Más recientes</option><option value="old">Más antiguos</option><option value="client">Cliente A–Z</option></select></label><span id="factHistoryCount" class="fact-history-count"></span></div><div id="factHistory">Cargando…</div></div>';
+ $('factCliente').addEventListener('change',()=>{optionList();preview();});
+ $('factTipo').addEventListener('change',preview);
+ $('factFecha').addEventListener('input',preview);
+ $('factAddItem').addEventListener('click',()=>{if(items.length>=30)return message('Máximo 30 conceptos.',true);items.push(blankItem());renderItems();});
+ $('factSave').addEventListener('click',save);
+ $('factPrint').addEventListener('click',()=>printDraft());
+ $('factNew').addEventListener('click',()=>{if(allowReplace())reset();});
+ $('factRefresh').addEventListener('click',loadDrafts);
+ $('factSearch').addEventListener('input',renderHistory);
+ $('factSort').addEventListener('change',renderHistory);
+ $('factCheckARCA').addEventListener('click',checkARCA);
+ $('factTestWSAA').addEventListener('click',testWSAA);
+ $('factExpRefresh').addEventListener('click',()=>experimentalInvoice('experimental-status'));
+ ['factExpEmit','factExpRecover','factExpStatus'].forEach((id,i)=>$(id).addEventListener('click',()=>experimentalInvoice(['experimental-emit','experimental-recover','experimental-status'][i])));
+ $('factWSFELast').addEventListener('click',()=>queryWSFE('wsfe-last','factWSFELast'));
+ ['factWSFEStatus','factWSFETypes','factWSFEPoints'].forEach((id,i)=>$(id).addEventListener('click',()=>queryWSFE(['wsfe-dummy','wsfe-types','wsfe-points'][i],id)));
+ reset();
+ initPersonal();
+ ready=true;
+ rememberSaved();
+}
+function reset(){
+ currentId=null;items=[blankItem()];
+ $('factTitle').textContent='Nuevo borrador';$('factCliente').value='';$('factTipo').value='A';$('factFecha').value=dateToday();optionList();renderItems();message('');rememberSaved();
+}
+function message(s,error=false){const e=$('factMessage');e.textContent=s;e.style.color=error?'#a1263e':'#236c4e';}
+function renderItems(){
+ const el=$('factItems');el.innerHTML=items.map((it,i)=>'<div class="fact-item" data-index="'+i+'"><label class="fact-field fact-full"><span>Descripción del concepto *</span><input data-field="concepto" maxlength="250" value="'+esc(it.concepto)+'"></label>'+
+ '<label class="fact-field"><span>Cantidad</span><input data-field="cantidad" type="number" min="0.01" step="0.01" value="'+esc(it.cantidad)+'"></label>'+
+ '<label class="fact-field"><span>Precio neto unitario ($)</span><input data-field="precio" type="number" min="0.01" step="0.01" value="'+esc(it.precio)+'"></label>'+
+ '<label class="fact-field"><span>IVA estimado</span><select data-field="iva">'+[21,10.5,27,0].map(x=>'<option value="'+x+'"'+(Number(it.iva)===x?' selected':'')+'>'+String(x).replace('.',',')+' %</option>').join('')+'</select></label>'+
+ '<button type="button" class="secondary fact-remove" data-remove="'+i+'"'+(items.length===1?' disabled':'')+'>Quitar</button></div>').join('');
+ el.querySelectorAll('[data-field]').forEach(x=>x.addEventListener('input',()=>{const idx=Number(x.closest('[data-index]').dataset.index);items[idx][x.dataset.field]=x.dataset.field==='concepto'?x.value:Number(x.value);preview();}));
+ el.querySelectorAll('[data-remove]').forEach(x=>x.addEventListener('click',()=>{items.splice(Number(x.dataset.remove),1);renderItems();}));
+ preview();
+}
+function totals(){
+ let net=0,tax=0;const taxes=new Map();
+ for(const i of items){
+   const sub=money(Number(i.cantidad)*Number(i.precio)),rate=Number(i.iva),vat=money(sub*rate/100);
+   net=money(net+sub);tax=money(tax+vat);taxes.set(rate,money((taxes.get(rate)||0)+vat));
+ }
+ return {net,tax,total:money(net+tax),taxes};
+}
+function valid(){
+ if(!clients.some(c=>c.id===$('factCliente').value))return 'Seleccioná un cliente válido de Arcuva.';
+ if(!$('factFecha').value)return 'Seleccioná una fecha.';
+ if(!items.length||items.length>30)return 'Ingresá entre 1 y 30 conceptos.';
+ for(const it of items)if(!it.concepto.trim()||it.concepto.length>250||!Number.isFinite(Number(it.cantidad))||Number(it.cantidad)<=0||!Number.isFinite(Number(it.precio))||Number(it.precio)<=0||![0,10.5,21,27].includes(Number(it.iva)))return 'Revisá las descripciones, cantidades, precios e IVA de los conceptos.';
+ if(totals().total>1e12)return 'El importe total supera el máximo permitido para un borrador.';
+ return '';
+}
+function preview(){
+ const client=clients.find(c=>c.id===$('factCliente').value),selected=selectedCampaigns();
+ if(!$('factNet'))return;
+ $('factPreviewType').textContent='TIPO '+$('factTipo').value;
+ $('factPreviewClient').textContent=client?(client.razon_social||client.nombre):'Sin seleccionar';
+ $('factPreviewCampaignRow').hidden=selected.length===0;
+ $('factPreviewCampaign').textContent=selected.map(c=>c.campania).join(' · ');
+ $('factPreviewCuit').textContent=client?.cuit||'Pendiente';
+ $('factPreviewIVACond').textContent=client?.condicion_iva||'Sin registrar';
+ $('factClienteInfo').textContent=client?'CUIT: '+(client.cuit||'Pendiente')+' · Razón social: '+(client.razon_social||'Pendiente')+' · IVA: '+(client.condicion_iva||'Pendiente'):'Seleccioná un cliente.';
+ $('factPreviewRows').innerHTML=items.map(it=>'<div class="fact-preview-data"><span>'+esc(it.concepto||'Sin descripción')+' ('+esc(it.cantidad)+' × '+esc(pesos(it.precio))+', IVA '+esc(it.iva)+'%)</span><strong>'+esc(pesos(money(it.cantidad*it.precio)))+'</strong></div>').join('');
+ const t=totals();$('factSubtotal').textContent=pesos(t.net);$('factNet').textContent=pesos(t.net);
+ $('factTaxLines').innerHTML=[...t.taxes.entries()].sort((a,b)=>b[0]-a[0]).map(([rate,tax])=>'<div class="fact-preview-data"><span>Importe IVA ('+esc(String(rate).replace('.',','))+' %)</span><strong>'+esc(pesos(tax))+'</strong></div>').join('');
+ $('factTotal').textContent=pesos(t.total);
+ updateDirty();
+}
+
+function validExperimental(r){
+ return r?.estado==='autorizado'&&Number(r.numero)===1&&/^\d{8}$/.test(String(r.fecha))&&/^\d{14}$/.test(String(r.respuesta?.cae))&&/^\d{8}$/.test(String(r.respuesta?.vencimiento));
+}
+function isoExperimental(v){return String(v).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');}
+function loadLocalQR(){
+ if(typeof window.qrcode==='function')return Promise.resolve();
+ if(!qrLoading)qrLoading=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.src=new URL('./qrcode-local.js',document.baseURI).href;
+  script.onload=()=>typeof window.qrcode==='function'?resolve():reject(Error('Biblioteca QR no disponible.'));
+  script.onerror=()=>{script.remove();reject(Error('No se pudo cargar la biblioteca QR local.'));};
+  document.head.appendChild(script);
+ }).catch(e=>{qrLoading=null;throw e;});
+ return qrLoading;
+}
+function renderExperimental(){
+ const box=$('factExpHistory'),r=expRecord;
+ if(!validExperimental(r)){box.textContent=expChecked?(r?'Registro sin autorización completa. Consultá o recuperá el comprobante.':'No hay comprobantes autorizados.'):'No se pudo verificar el historial. Presioná Actualizar.';return;}
+ box.innerHTML='<div class="fact-draft"><div class="fact-draft-meta"><strong>Factura C · 00001-'+esc(String(r.numero).padStart(8,'0'))+' · Autorizada en homologación</strong><small>'+esc(isoExperimental(r.fecha))+' · CAE '+esc(r.respuesta.cae)+' · '+(r.respuesta.recuperado?'Recuperada desde ARCA · ':'')+'SIN VALIDEZ FISCAL</small><span class="fact-draft-total">'+esc(pesos(1000))+'</span></div><div class="fact-draft-actions"><button class="secondary" type="button" id="factExpPrint" disabled>Ver / Imprimir / PDF</button></div></div>';
+ const btn=$('factExpPrint');btn.addEventListener('click',()=>printDraft(r));
+ loadLocalQR().then(()=>{btn.disabled=false;}).catch(e=>{const msg=document.createElement('small');msg.textContent=e.message+' Presioná Actualizar para reintentar.';box.appendChild(msg);});
+}
+async function experimentalInvoice(action){
+ if(expBusy)return;
+ const target=$('factExpResult'),ids=['factExpEmit','factExpRecover','factExpStatus'];
+ if(action==='experimental-emit'&&!confirm('Solicitar CAE exclusivamente en ARCA HOMOLOGACIÓN para una Factura C experimental de $1.000,00, punto 00001, CUIT personal de pruebas. SIN VALIDEZ FISCAL. ¿Continuar?'))return;
+ expBusy=true;ids.forEach(id=>$(id).disabled=true);$('factExpRefresh').disabled=true;target.textContent='Procesando operación de homologación…';
+ try{
+ const {data,error}=await base.db.functions.invoke('arca-homologacion-arcuva-test',{body:{action,confirmacion:action==='experimental-emit'?'EMITIR-HOMOLOGACION':undefined}});
+ if(error)throw error;
+ const r=data?.registro,d=r?.respuesta||{},diag=d.diagnosticos||data?.diagnosticos||[];
+ if(data?.ok===true||r){expRecord=r||null;expChecked=true;}else{expChecked=false;expRecord=null;}
+ target.textContent=[data?.ok?'':'No se confirmó la operación.',data?.error||data?.mensaje||'',r?'Estado: '+r.estado+' · Comprobante 00001-'+String(r.numero).padStart(8,'0'):'Sin registro informado.',d.cae?'CAE de homologación: '+d.cae+' · Vencimiento: '+d.vencimiento:'',...diag.map(x=>x.codigo+' · '+x.mensaje), 'SIN VALIDEZ FISCAL. Si hay incertidumbre, usar Recuperar; no reenviar.'].filter(Boolean).join(' | ');
+ }catch(e){expChecked=false;expRecord=null;target.textContent='No se confirmó la operación. Consultar Estado o Recuperar, sin reenviar. '+(e.message||e);}
+ finally{expBusy=false;ids.forEach(id=>$(id).disabled=false);$('factExpRefresh').disabled=false;$('factExpEmit').disabled=!expChecked||!!expRecord;renderExperimental();}
+}
+
+async function queryWSFE(action,id){
+ const btn=$(id),target=$('factARCAResult');
+ const body={action};
+ if(action==='wsfe-last'){body.ptoVta=Number($('factPtoVta').value);body.cbteTipo=Number($('factCbteTipo').value);if(!Number.isInteger(body.ptoVta)||body.ptoVta<1||body.ptoVta>99999||![1,6,11].includes(body.cbteTipo)){target.textContent='Ingresá un punto de venta válido y un tipo de factura.';return;}}
+ btn.disabled=true;target.textContent='Consultando WSFEv1 de homologación…';
+ try{
+   const {data,error}=await base.db.functions.invoke('arca-homologacion-arcuva-test',{body});
+   if(error){
+     const context=error.context;
+     let diagnostic='';
+     if(context&&typeof context.json==='function'){try{const detail=await context.json();diagnostic=detail?.detalle||detail?.error||'';}catch{}}
+     throw Error(diagnostic||error.message||'Error de conexión');
+   }
+   if(!data?.ok){target.textContent='No se pudo completar la consulta: '+(data?.error||data?.mensaje||'')+(data?.codigo?' ['+data.codigo+']':'')+(data?.detalle?' · '+data.detalle:'')+' '+(data?.errores||[]).map(e=>e.codigo+': '+e.mensaje).join('; ');return;}
+   if(action==='wsfe-dummy'){
+     target.innerHTML='<strong>Infraestructura WSFEv1 de homologación</strong>'+
+      '<div class="fact-arca-grid"><span>Aplicación</span><strong>'+esc(data.servidor||'Sin dato')+'</strong>'+
+      '<span>Base de datos</span><strong>'+esc(data.bd||'Sin dato')+'</strong>'+
+      '<span>Autenticación</span><strong>'+esc(data.autenticacion||'Sin dato')+'</strong></div>';
+   }else if(action==='wsfe-types'){
+     const list=data.comprobantes||[];
+     target.innerHTML='<strong>Tipos de comprobante ('+list.length+' resultados)</strong>'+
+       '<div class="fact-arca-grid">'+list.map(x=>'<span>'+esc(x.id)+'</span><strong>'+esc(x.nombre)+'</strong>').join('')+'</div>';
+   }else if(action==='wsfe-last'){
+     target.innerHTML='<strong>Último comprobante autorizado · Homologación</strong><div class="fact-arca-grid"><span>Punto de venta</span><strong>'+esc(data.ptoVta)+'</strong><span>Tipo de comprobante (código)</span><strong>'+esc(data.cbteTipo)+'</strong><span>Último número autorizado</span><strong>'+esc(String(data.ultimo))+'</strong></div><p>Consulta de lectura. No habilita emisión ni genera comprobantes.</p>';
+   }else{
+     const list=data.puntos||[];
+     target.innerHTML='<strong>Puntos de venta de homologación ('+list.length+')</strong>'+
+       '<div class="fact-arca-grid">'+list.map(x=>'<span>Punto '+esc(x.numero)+'</span><strong>'+esc(x.tipo)+'</strong>').join('')+'</div>'+
+       (list.length?'':'<p><strong>Sin puntos de venta informados.</strong> '+esc(data.advertencia||'ARCA no devolvió registros de puntos de venta para este CUIT en homologación.')+'</p><p>La comunicación y la autenticación funcionan; esto no habilita un punto de venta ni permite emitir comprobantes. No se alteraron puntos de venta reales.</p>');
+   }
+ }catch(e){target.textContent='No se pudo consultar WSFEv1: '+(e.message||e);}
+ finally{btn.disabled=false;}
+}
+async function testWSAA(){
+ const target=$('factARCAResult'),btn=$('factTestWSAA');
+ if(!confirm('Se realizará una autenticación real contra ARCA HOMOLOGACIÓN con tu certificado personal de pruebas. No se emitirán facturas. ¿Continuar?'))return;
+ btn.disabled=true;target.textContent='Solicitando ticket de acceso de homologación WSAA…';
+ try{
+ const {data,error}=await base.db.functions.invoke('arca-homologacion-arcuva-test',{body:{action:'login-test'}});
+ if(error)throw error;
+ if(!data?.ok){target.textContent='No se pudo autenticar: '+(data?.codigo?data.codigo+' · ':'')+(data?.mensaje||'Respuesta no válida');return;}
+ target.innerHTML='<strong>Autenticación WSAA correcta</strong><p>Ambiente: Homologación · Servicio: wsfe · CUIT: 20-29399906-7.</p>'+
+ '<p>Ticket válido hasta: '+esc(data.expira||'No informado')+'</p><p>Token y Sign permanecen en el servidor. No se emitieron comprobantes.</p>';
+ }catch(err){target.textContent='La prueba WSAA no se completó: '+(err.message||err);}
+ finally{btn.disabled=false;}
+}
+async function checkARCA(){
+ const el=$('factARCAResult'),btn=$('factCheckARCA');
+ if(!base.getProfile())return;
+ el.textContent='Consultando configuración de homologación…';btn.disabled=true;
+ try{
+   const {data,error}=await base.db.functions.invoke('arca-homologacion-arcuva-test',{body:{action:'status'}});
+   if(error)throw error;
+   if(!data?.ok)throw Error(data?.error||'No se pudo verificar la configuración.');
+   const yes=x=>x?'Configurado':'Pendiente';
+   el.innerHTML='<div class="fact-arca-grid"><span>Ambiente</span><strong>Homologación</strong>'+
+      '<span>Certificado digital</span><strong>'+yes(data.certificadoConfigurado)+'</strong>'+
+      '<span>Clave privada (servidor)</span><strong>'+yes(data.clavePrivadaConfigurada)+'</strong>'+
+      '<span>CUIT emisor</span><strong>'+yes(data.cuitConfigurado)+'</strong>'+
+      '<span>Autenticación WSAA</span><strong>Implementado · verificar conexión</strong>'+
+      '<span>Servicio WSFEv1</span><strong>Implementado · verificar conexión</strong>'+
+      '<span>Emisión fiscal</span><strong>Bloqueada</strong></div><p>'+esc(data.mensaje||'')+'</p>';
+ }catch(e){el.textContent='No se pudo verificar el backend de pruebas: '+(e.message||String(e));}
+ finally{btn.disabled=false;}
+}
+async function loadClients(){
+ const {data:gs,error:ge}=await base.db.from('grupos').select('id').eq('empresa_id',EMP).eq('activo',true);
+ if(ge)throw ge;
+ const ids=(gs||[]).map(g=>g.id);
+ if(!ids.length)clients=[];
+ else{
+ const {data,error}=await base.db.from('clientes').select('id,nombre,razon_social,cuit,condicion_iva,direccion,condiciones_venta,grupo_id').in('grupo_id',ids).order('nombre');
+ if(error)throw error;clients=(data||[]).filter(c=>ids.includes(c.grupo_id));
+ }
+ const selected=$('factCliente').value;
+ $('factCliente').innerHTML='<option value="">Seleccionar cliente…</option>'+clients.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.nombre)+'</option>').join('');
+ if(clients.some(c=>c.id===selected))$('factCliente').value=selected;optionList();preview();
+}
+async function loadDrafts(){
+ try{
+ const {data,error}=await base.db.from(TABLE).select('id,cliente_id,campania_id,campania_ids,tipo,fecha,items,creado_en,actualizado_en').eq('empresa_id',EMP).order('actualizado_en',{ascending:false}).limit(100);
+ if(error)throw error;drafts=data||[];
+ renderHistory();
+ }catch(e){$('factHistory').textContent='No se pudieron consultar los borradores: '+(e.message||e);}
+}
+function draftTotal(d){
+ return (Array.isArray(d.items)?d.items:[]).reduce((sum,it)=>money(sum+money(Number(it.cantidad||0)*Number(it.precio||0)*(1+Number(it.iva||0)/100))),0);
+}
+function renderHistory(){
+ const box=$('factHistory');if(!box)return;
+ const search=($('factSearch')?.value||'').trim().toLocaleLowerCase('es');
+ const name=d=>clients.find(c=>c.id===d.cliente_id)?.nombre||'Cliente no encontrado';
+ const filtered=drafts.filter(d=>{
+   const client=clients.find(c=>c.id===d.cliente_id);
+   return [name(d),client?.razon_social,client?.cuit,...(Array.isArray(d.items)?d.items.map(it=>it.concepto):[])].join(' ').toLocaleLowerCase('es').includes(search);
+ });
+ const sort=$('factSort')?.value||'recent';
+ filtered.sort((a,b)=>sort==='client'?name(a).localeCompare(name(b),'es'):sort==='old'?String(a.actualizado_en).localeCompare(String(b.actualizado_en)):String(b.actualizado_en).localeCompare(String(a.actualizado_en)));
+ $('factHistoryCount').textContent=filtered.length+' de '+drafts.length+' borradores';
+ box.innerHTML=filtered.length?'<div class="fact-history-list">'+filtered.map(d=>'<div class="fact-draft"><div class="fact-draft-meta"><strong>'+esc(name(d))+'</strong><small>Tipo '+esc(d.tipo)+' · '+esc(d.fecha)+' · '+esc(Array.isArray(d.items)?d.items.length:0)+' concepto(s)</small><span class="fact-draft-total">'+esc(pesos(draftTotal(d)))+'</span></div><div class="fact-draft-actions"><button class="secondary" type="button" data-edit="'+esc(d.id)+'">Abrir</button><button class="secondary" type="button" data-copy="'+esc(d.id)+'">Duplicar</button><button class="secondary" type="button" data-delete="'+esc(d.id)+'">Descartar</button></div></div>').join('')+'</div>':'<div class="empty">'+(drafts.length?'No hay borradores que coincidan con la búsqueda.':'Todavía no hay borradores guardados.')+'</div>';
+ box.querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>openDraft(b.dataset.edit)));
+ box.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>duplicateDraft(b.dataset.copy)));
+ box.querySelectorAll('[data-delete]').forEach(b=>b.addEventListener('click',()=>discard(b.dataset.delete)));
+}
+function openDraft(id){
+ const d=drafts.find(x=>x.id===id);if(!d||!allowReplace())return;
+ currentId=d.id;$('factTitle').textContent='Editar borrador';
+ $('factCliente').value=d.cliente_id;$('factTipo').value=d.tipo;$('factFecha').value=d.fecha;
+ optionList(Array.isArray(d.campania_ids)&&d.campania_ids.length?d.campania_ids:(d.campania_id?[d.campania_id]:[]));
+ items=structuredClone(d.items);renderItems();rememberSaved();message('Borrador recuperado.');root.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function duplicateDraft(id){
+ const d=drafts.find(x=>x.id===id);
+ if(!d||!allowReplace())return;
+ currentId=null;
+ $('factTitle').textContent='Nuevo borrador (copia)';
+ $('factCliente').value=d.cliente_id;
+ $('factTipo').value=d.tipo;
+ $('factFecha').value=dateToday();
+ optionList(Array.isArray(d.campania_ids)&&d.campania_ids.length?d.campania_ids:(d.campania_id?[d.campania_id]:[]));
+ items=structuredClone(d.items);
+ renderItems();
+ // La copia nunca reutiliza el ID original: el primer guardado genera una fila nueva.
+ isDirty=true;
+ baseline='';updateDirty();
+ message('Copia preparada. Revisá los datos y presioná Guardar borrador para crear uno nuevo.');
+ root.scrollIntoView({behavior:'smooth',block:'start'});
+}
+async function save(){
+ if(busy)return;const error=valid();if(error)return message(error,true);
+ busy=true;$('factSave').disabled=true;message('Guardando…');
+ try{
+ const {data:{user},error:authError}=await base.db.auth.getUser();if(authError||!user)throw Error('La sesión no está activa.');
+ const selectedIds=selectedCampaignIds();
+ const data={empresa_id:EMP,creado_por:user.id,cliente_id:$('factCliente').value,campania_id:selectedIds[0]||null,campania_ids:selectedIds,tipo:$('factTipo').value,fecha:$('factFecha').value,items:items.map(i=>({concepto:i.concepto.trim(),cantidad:Number(i.cantidad),precio:Number(i.precio),iva:Number(i.iva)})),actualizado_en:new Date().toISOString()};
+ let result;
+ if(currentId){result=await base.db.from(TABLE).update(data).eq('id',currentId).eq('empresa_id',EMP).select('id').single();}
+ else result=await base.db.from(TABLE).insert(data).select('id').single();
+ if(result.error)throw result.error;
+ currentId=result.data?.id||currentId;$('factTitle').textContent='Editar borrador';rememberSaved();message('Borrador guardado correctamente.');await loadDrafts();
+ }catch(e){message('No se pudo guardar: '+(e.message||e),true);}
+ finally{busy=false;$('factSave').disabled=false;}
+}
+async function discard(id){
+ if(!confirm('¿Descartar este borrador de prueba? Esta acción no se puede deshacer.'))return;
+ const {error}=await base.db.from(TABLE).delete().eq('id',id).eq('empresa_id',EMP);
+ if(error){message('No se pudo descartar: '+error.message,true);return;}
+ if(currentId===id)reset();await loadDrafts();
+}
+
+// V17.1: personal draft only. No database writes, no ARCA requests, no fiscal authorization.
+function personalDate(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+function cuitValid(value){const n=String(value).replace(/[-\s]/g,'');if(!/^\d{11}$/.test(n))return false;const w=[5,4,3,2,7,6,5,4,3,2];return (11-w.reduce((a,v,i)=>a+v*Number(n[i]),0)%11)%11===Number(n[10]);}
+function personalField(id,label,type='text',extra=''){return '<label class="fact-field"><span>'+label+'</span><input id="'+id+'" type="'+type+'" '+extra+'></label>';}
+function personalSelect(id,label,opts){return '<label class="fact-field"><span>'+label+'</span><select id="'+id+'">'+opts.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join('')+'</select></label>';}
+function initPersonal(){
+ const host=$('factPersonalRoot');
+ host.innerHTML='<details class="fact-card" style="margin-bottom:20px"><summary style="font-weight:800;color:#18365c;cursor:pointer">Facturación personal · Preparar factura C (V17.1)</summary><p class="fact-arca-caption">Separada de Arcuva. Borrador temporal en esta pestaña; no guarda datos en Supabase, no solicita CAE y no emite comprobantes. Usá datos ficticios para las primeras pruebas.</p><div class="fact-notice">La factura C corresponde a monotributistas o sujetos exentos de IVA. Confirmá tu condición fiscal antes de continuar. Los datos todavía no se contrastan con ARCA.</div><div class="fact-items-head"><h3>Datos del emisor</h3></div><div class="fact-grid">'+
+ personalField('fpIssuer','Nombre y apellido / Razón social *','text','maxlength="150" autocomplete="off"')+personalField('fpCuit','CUIT del emisor *','text','maxlength="15" inputmode="numeric" autocomplete="off"')+
+ personalSelect('fpIva','Condición IVA del emisor *',[['','Seleccionar'],['Monotributista','Monotributista'],['IVA exento','IVA exento']])+personalField('fpAddress','Domicilio fiscal *','text','maxlength="200" autocomplete="off"')+
+ personalField('fpIibb','Ingresos Brutos / condición','text','maxlength="80"')+personalField('fpStart','Inicio de actividades','date')+'</div><div class="fact-items-head"><h3>Datos del receptor</h3></div><div class="fact-grid">'+
+ personalField('fpName','Nombre / Razón social *','text','maxlength="150" autocomplete="off"')+personalSelect('fpCond','Condición IVA *',[['','Seleccionar'],['Responsable Inscripto','Responsable Inscripto'],['Monotributista','Monotributista'],['IVA exento','IVA exento'],['Consumidor final','Consumidor final']])+
+ personalSelect('fpDocType','Tipo de documento',[['CUIT','CUIT'],['DNI','DNI'],['Sin identificar','Sin identificar (solo borrador de consumidor final)']])+personalField('fpDoc','Número de documento','text','maxlength="15" inputmode="numeric" autocomplete="off"')+personalField('fpClientAddress','Domicilio del receptor','text','maxlength="200" autocomplete="off"')+
+ personalSelect('fpSale','Condición de venta *',[['','Seleccionar'],['Contado','Contado'],['Transferencia','Transferencia bancaria'],['Cuenta corriente','Cuenta corriente'],['Tarjeta','Tarjeta'],['Otra','Otra']])+'</div><div class="fact-items-head"><h3>Comprobante</h3><span class="fact-dirty">Factura C · PES</span></div><div class="fact-grid">'+
+ personalField('fpDate','Fecha del comprobante *','date')+personalSelect('fpConcept','Concepto',[['2','Servicios'],['1','Productos'],['3','Productos y servicios']])+personalField('fpFrom','Servicio desde *','date')+personalField('fpTo','Servicio hasta *','date')+personalField('fpDue','Vencimiento de pago *','date')+'</div><div class="fact-items-head"><h3>Detalle</h3><button type="button" class="secondary" id="fpAdd">+ Agregar concepto</button></div><div id="fpRows"></div><div class="fact-total"><span>Importe total estimado (sin IVA discriminado)</span><strong id="fpTotal">$ 0,00</strong></div><div class="fact-actions"><button type="button" class="secondary" id="fpClear">Limpiar</button><button type="button" class="secondary" id="fpValidate">Validar borrador</button><button type="button" class="primary" id="fpPrint">Vista previa / Imprimir PDF</button></div><p id="fpResult" role="status" class="fact-arca-caption">Sin validar. No hay emisión variable habilitada.</p></details>';
+ const today=personalDate();for(const id of ['fpDate','fpFrom','fpTo','fpDue'])$(id).value=today;
+ $('fpAdd').onclick=()=>{if($('fpRows').children.length<30)addPersonalRow();};
+ $('fpRows').addEventListener('input',updatePersonalTotal);
+ host.oninput=()=>{$('fpResult').textContent='Cambios sin validar. No se emitirá ningún comprobante.';};
+ $('fpConcept').onchange=()=>{for(const id of ['fpFrom','fpTo','fpDue']){$(id).disabled=$('fpConcept').value==='1';}};
+ $('fpDocType').onchange=()=>{$('fpDoc').disabled=$('fpDocType').value==='Sin identificar';if($('fpDoc').disabled)$('fpDoc').value='';};
+ $('fpClear').onclick=()=>{if(confirm('¿Limpiar los datos personales de este borrador?'))initPersonal();};
+ $('fpValidate').onclick=()=>{const d=personalRead();$('fpResult').textContent=d.error||'Validación local correcta. Total: '+pesos(d.total)+'. Pendiente de verificación fiscal y autorización de ARCA.';};
+ $('fpPrint').onclick=()=>{const d=personalRead();if(d.error){$('fpResult').textContent=d.error;return;}printPersonal(d);};
+ addPersonalRow();
+}
+function addPersonalRow(){const row=document.createElement('div');row.className='fact-item';row.innerHTML='<label class="fact-field fact-full"><span>Descripción *</span><input data-p="description" maxlength="250"></label><label class="fact-field"><span>Cantidad</span><input data-p="qty" type="number" min="0.001" max="1000000" step="0.001" value="1"></label><label class="fact-field"><span>Precio unitario final ($)</span><input data-p="price" type="number" min="0.01" max="1000000000" step="0.01" value=""></label><button class="secondary" type="button">Quitar</button>';row.querySelector('button').onclick=()=>{if($('fpRows').children.length>1){row.remove();updatePersonalTotal();$('fpResult').textContent='Cambios sin validar.';}};$('fpRows').appendChild(row);updatePersonalTotal();}
+function personalRows(){return [...$('fpRows').children].map(r=>{const read=k=>r.querySelector('[data-p="'+k+'"]').value;const qty=Number(read('qty')),price=Number(read('price'));return {description:read('description').trim(),qty,price,cents:Math.round(qty*Math.round(price*100)),valid:r.querySelector('[data-p="qty"]').validity.valid&&r.querySelector('[data-p="price"]').validity.valid};});}
+function updatePersonalTotal(){const total=personalRows().reduce((a,r)=>a+(Number.isFinite(r.cents)?r.cents:0),0)/100;$('fpTotal').textContent=pesos(total);}
+function personalRead(){const v=id=>$(id).value.trim(),err=error=>({error});const d={issuer:v('fpIssuer'),cuit:v('fpCuit'),iva:v('fpIva'),address:v('fpAddress'),iibb:v('fpIibb'),start:v('fpStart'),name:v('fpName'),condition:v('fpCond'),docType:v('fpDocType'),doc:v('fpDoc'),clientAddress:v('fpClientAddress'),sale:v('fpSale'),date:v('fpDate'),concept:v('fpConcept'),from:v('fpFrom'),to:v('fpTo'),due:v('fpDue'),rows:personalRows()};
+ if(!d.issuer||!cuitValid(d.cuit)||!d.iva||!d.address)return err('Completá el emisor: nombre, CUIT válido, condición IVA y domicilio fiscal.');
+ if(!d.name||!d.condition||!d.sale)return err('Completá nombre, condición IVA del receptor y condición de venta.');
+ if(d.docType==='CUIT'&&!cuitValid(d.doc))return err('El CUIT del receptor no es válido.');
+ if(d.docType==='DNI'&&!/^\d{7,8}$/.test(d.doc.replace(/\s/g,'')))return err('Ingresá un DNI de 7 u 8 dígitos.');
+ if(d.condition!=='Consumidor final'&&d.docType!=='CUIT')return err('Para un receptor que no es consumidor final, ingresá su CUIT.');
+ if(d.docType==='CUIT'&&d.doc.replace(/[-\s]/g,'')===d.cuit.replace(/[-\s]/g,''))return err('El CUIT emisor y receptor deben ser diferentes.');
+ if(!d.date||!['1','2','3'].includes(d.concept))return err('Seleccioná la fecha y el concepto.');
+ if(d.concept!=='1'&&(!d.from||!d.to||!d.due||d.from>d.to||d.due<d.date))return err('Revisá el período del servicio y vencimiento de pago.');
+ if(!d.rows.length||d.rows.some(r=>!r.description||!r.valid||!Number.isFinite(r.qty)||!Number.isFinite(r.price)||r.qty<=0||r.price<=0||!Number.isSafeInteger(r.cents)||r.cents<=0))return err('Completá descripción, cantidad y precio positivo en todos los conceptos.');
+ const cents=d.rows.reduce((a,r)=>a+r.cents,0);if(!Number.isSafeInteger(cents)||cents>1e14)return err('Importe fuera del límite admitido para el borrador.');d.total=cents/100;return d;}
+function printPersonal(d){
+ // Deliberately no external script or image: personal data stays on the device.
+ const dt=x=>x?esc(x.split('-').reverse().join('/')):'No informado';const field=(k,v)=>'<div><b>'+esc(k)+':</b> '+esc(v||'No informado')+'</div>';
+ const rows=d.rows.map(r=>'<tr><td>'+esc(r.description)+'</td><td>'+esc(r.qty)+'</td><td>'+esc(pesos(r.price))+'</td><td>'+esc(pesos(r.cents/100))+'</td></tr>').join('');
+ const html='<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Borrador-personal-C</title><style>@page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#222;margin:0;background:#eef1f4}.toolbar{max-width:210mm;margin:12px auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px}.toolbar button{background:#193a5a;color:white;border:0;border-radius:5px;padding:10px 16px}.sheet{width:210mm;max-width:100%;min-height:297mm;background:white;margin:0 auto;padding:12mm;display:flex;flex-direction:column;line-height:1.5}header{display:grid;grid-template-columns:1fr 58px 1fr;gap:12px;border-bottom:1px solid #333;padding-bottom:12px;overflow-wrap:anywhere}.type{text-align:center;border:1px solid #555;align-self:start}.type strong{font-size:34px;display:block}.type small{border-top:1px solid #555;display:block}h1{font-size:22px;margin:0}h3{font-size:12px;margin:0 0 8px}section{border:1px solid #666;padding:10px;margin-top:14px;overflow-wrap:anywhere}.data{display:grid;grid-template-columns:1fr 1fr;gap:10px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{padding:8px;border-bottom:1px solid #ccc;text-align:right;overflow-wrap:anywhere}th:first-child,td:first-child{text-align:left;width:46%}th{background:#eee}tr{break-inside:avoid}.total{margin-left:auto;width:48%;font-weight:bold;display:flex;justify-content:space-between;background:#eee;gap:10px}.spacer{flex:1;min-height:25px}footer{border-top:1px solid #555;padding-top:12px;break-inside:avoid}.warning{text-align:center;border:1px solid #555;padding:10px;font-weight:bold}@media(max-width:600px){.sheet{padding:16px;min-height:0}header{grid-template-columns:1fr 48px 1fr;gap:6px}.data{grid-template-columns:1fr}.total{width:100%}}@media print{body{background:white}.toolbar{display:none}.sheet{width:auto;min-height:267mm;padding:0;margin:0}.total,header,footer{break-inside:avoid}}</style></head><body><div class="toolbar"><strong>Borrador personal · sin validez fiscal</strong><button id="print">Imprimir / Guardar PDF</button></div><main class="sheet"><header><div><h3>EMISOR PERSONAL</h3>'+field('Nombre',d.issuer)+field('CUIT',d.cuit)+field('IVA',d.iva)+field('Domicilio',d.address)+field('Ingresos Brutos',d.iibb)+field('Inicio de actividades',d.start?dt(d.start):'')+'</div><div class="type"><strong>C</strong><small>011</small></div><div><h1>FACTURA</h1><b>BORRADOR</b>'+field('Fecha',dt(d.date))+field('Punto de venta','Sin asignar')+field('Número','Sin asignar')+'</div></header><section><h3>DATOS DEL RECEPTOR</h3><div class="data"><div>'+field('Nombre / Razón social',d.name)+field(d.docType,d.doc)+'</div><div>'+field('IVA',d.condition)+field('Domicilio',d.clientAddress)+field('Condición de venta',d.sale)+'</div></div></section><section><h3>CONCEPTO: '+({'1':'Productos','2':'Servicios','3':'Productos y servicios'}[d.concept])+'</h3>'+(d.concept==='1'?'':field('Desde',dt(d.from))+field('Hasta',dt(d.to))+field('Vencimiento de pago',dt(d.due)))+'<table><thead><tr><th>Descripción</th><th>Cant.</th><th>Precio unit.</th><th>Importe</th></tr></thead><tbody>'+rows+'</tbody></table></section><section class="total"><span>Importe total</span><span>'+esc(pesos(d.total))+'</span></section><div class="spacer"></div><footer><p>CAE: No emitido. No se solicitó autorización ni se generó un número fiscal.</p><p class="warning">BORRADOR PERSONAL — SIN VALIDEZ FISCAL</p></footer></main><script>document.getElementById("print").onclick=()=>window.print();</'+'script></body></html>';
+ const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));const win=window.open(url,'_blank');if(win){try{win.opener=null;}catch{}}else{const link=document.createElement('a');link.href=url;link.target='_blank';link.rel='noopener';link.textContent='Abrir vista previa';$('fpResult').textContent='El navegador bloqueó la ventana. ';$('fpResult').appendChild(link);}setTimeout(()=>URL.revokeObjectURL(url),30*60*1000);
+}
+
+function printDraft(record=null){
+ const experimental=record!==null;
+ if(experimental&&!validExperimental(record)){message('Registro de homologación incompleto.',true);return;}
+ const warning=experimental?'':valid();if(warning){message(warning,true);return;}
+ const client=experimental?{nombre:'Consumidor final',condicion_iva:'Consumidor final'}:clients.find(c=>c.id===$('factCliente').value);
+ const selected=experimental?[]:selectedCampaigns();
+ const values=experimental?{net:1000,total:1000}:totals(),type=experimental?'C':$('factTipo').value,date=experimental?isoExperimental(record.fecha):$('factFecha').value;
+ const printItems=experimental?[{concepto:'Servicio de prueba',cantidad:1,precio:1000,iva:0}]:items;
+ let qr='';
+ if(experimental){try{
+  // Datos del único comprobante experimental definido por el backend. No hay emisión aquí.
+  const payload={ver:1,fecha:date,cuit:20293999067,ptoVta:1,tipoCmp:11,nroCmp:Number(record.numero),importe:1000,moneda:'PES',ctz:1,tipoCodAut:'E',codAut:Number(record.respuesta.cae)};
+  const code=window.qrcode(0,'M');code.addData('https://www.arca.gob.ar/fe/qr/?p='+encodeURIComponent(btoa(JSON.stringify(payload))));code.make();qr=code.createDataURL(4,16);
+ }catch(e){message('No se pudo generar el QR local. Actualizá el historial.',true);return;}}
+ const logo=$('sidebarLogo')?.currentSrc||$('sidebarLogo')?.src||'';
+ const logoSafe=!experimental&&/^https:\/\/qkstdmskuiclbcrncfun\.supabase\.co\/storage\/v1\/object\/public\/company-branding\//i.test(logo)?logo:'';
+ // Datos fiscales no suministrados: nunca se inventan domicilio, CAE, número ni QR.
+ const issuer=experimental?{name:'Emisor personal de homologación',cuit:'20-29399906-7',iva:'No verificada · prueba'}:{name:'ARCUVA',cuit:'30-71680941-9',iva:'Responsable Inscripto'};
+ const show=v=>esc(String(v??'').trim()||'No informado');
+ const showDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)?v.slice(8,10)+'/'+v.slice(5,7)+'/'+v.slice(0,4):show(v);
+ const taxGroups=new Map();
+ for(const item of printItems){
+   const rate=Number(item.iva);
+   const net=money(Number(item.cantidad)*Number(item.precio));
+   taxGroups.set(rate,money((taxGroups.get(rate)||0)+money(net*rate/100)));
+ }
+ const taxRows=experimental?'':[...taxGroups.entries()].sort((a,b)=>b[0]-a[0]).map(([rate,tax])=>'<div class="total-row"><span>Importe IVA ('+esc(String(rate).replace('.',','))+' %)</span><strong>'+esc(pesos(tax))+'</strong></div>').join('');
+ const rows=printItems.map(item=>{
+   const subtotal=money(Number(item.cantidad)*Number(item.precio));
+   return '<tr><td>'+show(item.concepto)+'</td><td class="num">'+show(item.cantidad)+'</td><td class="num">'+esc(pesos(item.precio))+'</td><td class="num">'+(experimental?'—':esc(String(item.iva).replace('.',','))+' %')+'</td><td class="num">'+esc(pesos(subtotal))+'</td></tr>';
+ }).join('');
+ const html='<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+ '<title>'+(experimental?'Homologacion-Factura-C-00001-00000001':'Borrador Arcuva - '+esc(client.nombre))+'</title>'+
+ '<style>'+
+ '@page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{margin:0;background:#eef1f4;font-family:Arial,Helvetica,sans-serif;color:#171717;font-size:11px;line-height:1.36}'+
+ '.toolbar{max-width:210mm;margin:16px auto 10px;display:flex;justify-content:space-between;align-items:center;gap:14px;font-size:12px}'+
+ '.toolbar button{border:1px solid #1e3c5e;background:#1e3c5e;color:white;border-radius:5px;padding:10px 17px;cursor:pointer;font-weight:bold}'+
+ '.sheet{width:210mm;min-height:297mm;margin:0 auto 24px;background:white;padding:12mm;display:flex;flex-direction:column;box-shadow:0 5px 24px #0002}'+
+ '.header{display:grid;grid-template-columns:1fr 66px 1fr;gap:16px;min-height:111px;padding-bottom:13px;border-bottom:1px solid #292929;align-items:start}'+
+ '.brand img{display:block;max-width:165px;max-height:75px;object-fit:contain;object-position:left center;margin:0 0 12px}.brand strong{font-size:14px}'+
+ '.data-line{margin:4px 0;overflow-wrap:anywhere}.data-line b{display:inline-block;min-width:85px}'+
+ '.type{text-align:center;border:1px solid #444;margin-top:2px;align-self:start}.type strong{display:block;font-size:36px;line-height:1.1;padding:6px 12px}.type small{display:block;border-top:1px solid #555;padding:4px 6px;white-space:nowrap}'+
+ '.receipt{padding-left:6px}.receipt h1{font-size:22px;margin:0 0 2px;font-weight:700}.receipt h2{font-size:13px;margin:0 0 16px;font-weight:normal}.receipt .data-line b{min-width:103px}'+
+ '.section{border:1px solid #555;margin-top:16px;padding:10px 12px;break-inside:avoid}.section-title{font-size:11px;font-weight:bold;text-transform:uppercase;border-bottom:1px solid #ddd;padding-bottom:6px;margin-bottom:6px}'+
+ '.customer-grid{display:grid;grid-template-columns:1fr 1fr;column-gap:16px}.customer-grid .data-line b{min-width:98px}'+
+ '.details{margin-top:19px;border:1px solid #555;min-height:220px;display:flex;flex-direction:column}.details table{border-collapse:collapse;width:100%;table-layout:fixed}'+
+ '.details th{background:#ededed;font-size:10px;text-align:left;font-weight:bold;padding:10px 7px;border-bottom:1px solid #666}.details td{padding:9px 7px;border-bottom:1px solid #d9d9d9;vertical-align:top;overflow-wrap:anywhere}'+
+ '.details th+th,.details td+td{border-left:1px solid #ddd}.details th:first-child{width:43%}.details th:nth-child(2){width:10%}.details th:nth-child(3){width:20%}.details th:nth-child(4){width:10%}.details th:nth-child(5){width:17%}.num{text-align:right;white-space:nowrap}'+
+ '.campaign-note{padding:10px 8px;margin-top:auto;border-top:1px solid #eee;color:#555;font-size:10px}'+
+ '.totals{width:48%;margin:15px 0 16px auto;border:1px solid #666;break-inside:avoid}.total-row{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #ddd;padding:9px 11px}.total-row:last-child{border-bottom:0}.total-row strong{white-space:nowrap}.grand{background:#ededed;font-size:14px;font-weight:bold}'+
+ '.spacer{flex:1;min-height:23px}.footer{border-top:1px solid #555;padding-top:12px;break-inside:avoid}.footer-grid{display:grid;grid-template-columns:98px 1fr;gap:16px;align-items:center;min-height:88px}.qr-placeholder{width:87px;height:87px;border:1px solid #aaa;display:flex;align-items:center;justify-content:center;text-align:center;font-size:10px;color:#555;padding:7px}.footer p{margin:4px 0}.nonfiscal{border:1px solid #999;padding:8px;text-align:center;font-weight:bold;margin:12px 0 0;letter-spacing:.04em}'+
+ '@media screen and (max-width:820px){.sheet{width:100%;min-height:0;padding:24px 15px}.header{grid-template-columns:1fr 60px 1fr;gap:9px}.receipt h1{font-size:17px}.customer-grid{grid-template-columns:1fr}.totals{width:100%}.details{overflow-x:auto}.details table{min-width:590px}.toolbar{padding:0 14px}}'+
+ '.toolbar{flex-wrap:wrap}.toolbar [hidden]{display:none!important}.toolbar a{display:inline-block;border:1px solid #1e3c5e;border-radius:5px;padding:10px 12px;color:#1e3c5e;text-decoration:none;font-weight:bold}.toolbar button:disabled{opacity:.6}.toolbar #pdfStatus{flex-basis:100%;font-size:12px}.pdf-export .sheet{width:210mm!important;min-height:291mm!important;margin:0!important;padding:12mm!important;box-shadow:none!important}.pdf-export .header{grid-template-columns:1fr 66px 1fr;gap:16px}.pdf-export .receipt h1{font-size:22px}.pdf-export .customer-grid{grid-template-columns:1fr 1fr}.pdf-export .totals{width:48%}.pdf-export .details{overflow:visible}.pdf-export .details table{min-width:0}'+
+ '@media print{html,body{background:#fff}.toolbar{display:none}.sheet{margin:0;width:auto;min-height:267mm;padding:0;box-shadow:none}.header,.section,.totals,.footer{break-inside:avoid}.details tr{break-inside:avoid}.spacer{min-height:10px}}'+
+ '</style></head><body><div class="toolbar"><strong>'+(experimental?'Factura C · Homologación · Sin validez fiscal':'Vista previa de borrador · Arcuva')+'</strong><button type="button" id="pdfGenerate">Generar PDF</button><button type="button" id="nativePrint">Imprimir</button><a id="pdfOpen" target="_blank" rel="noopener" hidden>Abrir PDF</a><a id="pdfDownload" hidden>Descargar PDF</a><button type="button" id="pdfShare" hidden>Compartir / Guardar PDF</button><span id="pdfStatus" role="status" aria-live="polite"></span></div>'+
+ '<main class="sheet"><header class="header"><div class="brand">'+(logoSafe?'<img src="'+esc(logoSafe)+'" alt="Logo oficial de Arcuva">':'<strong>'+(experimental?'NEXTWORK · PRUEBAS':'ARCUVA')+'</strong>')+
+ '<div class="data-line"><b>Emisor:</b> '+issuer.name+'</div><div class="data-line"><b>CUIT:</b> '+issuer.cuit+'</div><div class="data-line"><b>IVA:</b> '+issuer.iva+'</div>'+
+ '<div class="data-line"><b>Domicilio fiscal:</b> Pendiente de configuración</div></div>'+
+ '<div class="type"><strong>'+esc(type)+'</strong><small>Código '+(experimental?'011':type==='A'?'01':'06')+'</small></div>'+
+ '<div class="receipt"><h1>FACTURA</h1><h2>'+(experimental?'HOMOLOGACIÓN · SIN VALIDEZ FISCAL':'Modelo de borrador')+'</h2>'+
+ '<div class="data-line"><b>Punto de venta:</b> '+(experimental?'00001':'No asignado')+'</div><div class="data-line"><b>Comprobante N.º:</b> '+(experimental?'00000001':'No asignado')+'</div>'+
+ '<div class="data-line"><b>Fecha:</b> '+showDate(date)+'</div></div></header>'+
+ '<section class="section"><div class="section-title">Datos del cliente</div><div class="customer-grid"><div>'+
+ '<div class="data-line"><b>Cliente:</b> '+show(client.nombre)+'</div><div class="data-line"><b>Razón social:</b> '+show(client.razon_social)+'</div>'+
+ '<div class="data-line"><b>CUIT:</b> '+show(client.cuit)+'</div></div><div>'+
+ '<div class="data-line"><b>Condición IVA:</b> '+show(client.condicion_iva)+'</div>'+
+ '<div class="data-line"><b>Domicilio:</b> '+show(client.direccion)+'</div>'+
+ '<div class="data-line"><b>Condición de venta:</b> '+show(Array.isArray(client.condiciones_venta)?client.condiciones_venta.join(', '):'')+'</div></div></div></section>'+
+ '<section class="details"><table><thead><tr><th>Descripción</th><th class="num">Cantidad</th><th class="num">Precio unit.</th><th class="num">IVA</th><th class="num">Importe</th></tr></thead>'+
+ '<tbody>'+rows+'</tbody></table>'+(selected.length?'<div class="campaign-note">Campañas asociadas: '+selected.map(c=>show(c.campania)).join(' · ')+'</div>':'')+'</section>'+
+ '<section class="totals"><div class="total-row"><span>Subtotal</span><strong>'+esc(pesos(values.net))+'</strong></div><div class="total-row"><span>Subtotal Neto</span><strong>'+esc(pesos(values.net))+'</strong></div>'+taxRows+
+ '<div class="total-row grand"><span>Importe Total</span><strong>'+esc(pesos(values.total))+'</strong></div></section>'+
+ '<div class="spacer"></div><footer class="footer"><div class="footer-grid">'+(experimental?'<img alt="QR de homologación" width="98" height="98" src="'+esc(qr)+'">':'<div class="qr-placeholder">QR disponible solo con comprobante autorizado</div>')+
+ '<div><p><b>CAE:</b> '+(experimental?esc(record.respuesta.cae):'No emitido')+'</p><p><b>Vencimiento CAE:</b> '+(experimental?showDate(isoExperimental(record.respuesta.vencimiento)):'No corresponde')+'</p>'+
+ '<p>'+(experimental?'Autorizado en homologación. El QR no acredita validez fiscal en producción.':'Estos datos se completarán únicamente después de recibir autorización de ARCA.')+'</p></div></div>'+
+ '<p class="nonfiscal">'+(experimental?'HOMOLOGACIÓN – SIN VALIDEZ FISCAL':'BORRADOR – SIN VALIDEZ FISCAL')+'</p></footer></main></body></html>';
+ const previewScript="(function(){\n const $=id=>document.getElementById(id);\n const status=$('pdfStatus'),generate=$('pdfGenerate'),open=$('pdfOpen'),share=$('pdfShare');\n let file=null,objectUrl=null,loading=null;\n function loadLibrary(){\n  if(typeof window.html2pdf==='function')return Promise.resolve();\n  if(!loading)loading=new Promise((resolve,reject)=>{\n   const s=document.createElement('script');\n   s.src='https://cdn.jsdelivr.net/npm/html2pdf.js@0.14.0/dist/html2pdf.bundle.min.js';\n   s.crossOrigin='anonymous';\n   s.onload=()=>typeof window.html2pdf==='function'?resolve():reject(Error('Biblioteca PDF no disponible.'));\n   s.onerror=()=>{s.remove();reject(Error('No se pudo cargar el generador PDF. Revisá la conexión.'));};\n   document.head.appendChild(s);\n  }).catch(e=>{loading=null;throw e;});\n  return loading;\n }\n $('nativePrint').addEventListener('click',()=>window.print());\n generate.addEventListener('click',async()=>{\n  generate.disabled=true;status.textContent='Generando PDF…';\n  const sheet=document.querySelector('.sheet');\n  try{\n   await loadLibrary();\n   await Promise.all([...sheet.querySelectorAll('img')].map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve()));\n   document.documentElement.classList.add('pdf-export');\n   const worker=window.html2pdf().set({\n    margin:0,filename:'Borrador-Arcuva.pdf',image:{type:'jpeg',quality:0.97},\n    html2canvas:{scale:1.5,useCORS:true,backgroundColor:'#ffffff',windowWidth:1000,scrollX:0,scrollY:0},\n    jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},\n    pagebreak:{mode:['css'],avoid:['.header','.section','.details tr','.totals','.footer']}\n   }).from(sheet).toCanvas();\n   const canvas=await worker.get('canvas');\n   const pdf=await worker.toPdf().get('pdf');\n   // html2pdf rounds the A4 slice height down to whole pixels. Remove only trailing slices that contain no visible content.\n   const pageSize=await worker.get('pageSize');\n   const sliceHeight=Math.floor(canvas.width*pageSize.inner.ratio);\n   if(sliceHeight>0&&pdf.getNumberOfPages()>1){\n    try{\n     const ctx=canvas.getContext('2d');\n     while(pdf.getNumberOfPages()>1){\n      const n=pdf.getNumberOfPages(),y=(n-1)*sliceHeight;\n      const h=Math.min(sliceHeight,canvas.height-y);\n      let blank=true;\n      for(let dy=0;dy<h&&blank;dy+=128){\n       const pixels=ctx.getImageData(0,y+dy,canvas.width,Math.min(128,h-dy)).data;\n       for(let i=0;i<pixels.length;i+=4){\n        if(pixels[i+3]>0&&(pixels[i]<250||pixels[i+1]<250||pixels[i+2]<250)){blank=false;break;}\n       }\n      }\n      if(!blank)break;\n      pdf.deletePage(n);\n     }\n    }catch(e){console.warn('No se pudo verificar la última página PDF.',e);}\n   }\n   const blob=pdf.output('blob');\n   if(!blob||blob.size<100)throw Error('No se generó un archivo válido.');\n   const filename='Borrador-Arcuva-'+document.title.replace(/^Borrador Arcuva - /,'').replace(/[^\\p{L}\\p{N}_-]+/gu,'-').slice(0,80)+'.pdf';\n   if(objectUrl)URL.revokeObjectURL(objectUrl);\n   objectUrl=URL.createObjectURL(blob);\n   file=typeof File==='function'?new File([blob],filename,{type:'application/pdf'}):null;\n   open.href=objectUrl;open.hidden=false;\n   $('pdfDownload').href=objectUrl;$('pdfDownload').download=filename;$('pdfDownload').hidden=false;\n   share.hidden=!(file&&navigator.share&&navigator.canShare&&navigator.canShare({files:[file]}));\n   status.textContent='PDF listo. Abrilo, descargalo o compartilo para guardar en Archivos.';\n  }catch(e){status.textContent='No se pudo generar el PDF: '+(e.message||e)+'. Podés intentar imprimir desde el navegador.';}\n  finally{document.documentElement.classList.remove('pdf-export');generate.disabled=false;}\n });\n share.addEventListener('click',async()=>{\n  if(!file)return;\n  try{await navigator.share({files:[file],title:'Borrador Arcuva'});}\n  catch(e){if(e.name!=='AbortError')status.textContent='No se pudo compartir. Usá Abrir PDF o Descargar PDF.';}\n });\n})();";
+ const script=experimental?previewScript.replaceAll('Borrador-Arcuva','Homologacion-Factura-C').replaceAll('Borrador Arcuva','Homologación Factura C').replace(/const filename=.*?;\n/,"const filename='Homologacion-Factura-C-00001-00000001.pdf';\n"):previewScript;
+ const previewHtml=html.replace('</body>','<script>'+script+'</'+'script></body>');
+ const url=URL.createObjectURL(new Blob([previewHtml],{type:'text/html;charset=utf-8'}));
+ const windowRef=window.open(url,'_blank');
+ if(windowRef){try{windowRef.opener=null;}catch{}}
+ else{
+  message('El navegador bloqueó la vista previa. ',true);
+  const link=document.createElement('a');link.href=url;link.target='_blank';link.rel='noopener';link.textContent='Abrir comprobante';$('factMessage').appendChild(link);
+ }
+ // Mantener disponible la vista previa para el enlace manual y para recargarla.
+ setTimeout(()=>URL.revokeObjectURL(url),30*60*1000);
+}
+window.addEventListener('arcuva-page-facturacion',async()=>{
+ if(!base.getProfile())return;if(!ready)init();
+ experimentalInvoice('experimental-status');
+ try{await loadClients();await loadDrafts();}catch(e){message('No se pudieron cargar los datos: '+(e.message||e),true);}
+});
+})();
