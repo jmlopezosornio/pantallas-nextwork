@@ -203,7 +203,7 @@
     if(!root)return;
     const header='<div class="ar-screen-group"><span class="ar-screen-group-dot" aria-hidden="true"></span><span>ARCUVA</span></div>';
     const table='<div class="ar-screen-scroll"><table class="ar-screen-table'+(superadmin?'':' ar-screen-table-readonly')+'"><thead><tr>'+ 
-      '<th>Pantalla</th><th>Estado</th><th>Reproductor</th><th>Resolución</th><th>Última conexión</th>'+(superadmin?'<th>Acciones</th>':'')+
+      '<th>Pantalla</th><th>Estado</th><th>Reproductor</th><th>Resolución</th><th>Última conexión</th><th>Acciones</th>'+
       '</tr></thead><tbody>'+screens.map(({screen:p,player,connection:c})=>{
         const taurus=player?.tipo==='novastar_taurus';
         const type=taurus?'NovaStar Taurus':player?.tipo==='windows'?'Windows Player':player?.tipo==='raspberry'?'Raspberry Pi':player?.tipo?'Reproductor':'Player';
@@ -214,20 +214,58 @@
         const monitor='<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M9 21h6M12 18v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
         const diagnosis=superadmin&&taurus?'<button type="button" class="secondary small-btn" data-diagnose-taurus="'+escapeHtml(p.id)+'">Diagnóstico</button>':'';
         const edit=superadmin?'<button type="button" class="secondary small-btn" data-edit-screen="'+escapeHtml(p.id)+'">Editar</button>':'';
+         const detail='<button type="button" class="secondary small-btn" data-screen-detail="'+escapeHtml(p.id)+'">Detalle</button>';
         return '<tr>'+
           '<td><div class="ar-screen-name-cell"><span class="ar-screen-icon">'+monitor+'</span><span><strong>'+escapeHtml(p.nombre)+'</strong><small>'+escapeHtml(p.ubicacion||'Sin ubicación')+'</small></span></div></td>'+
           '<td><span class="nw-connection-status '+escapeHtml(c.cls)+'" title="'+escapeHtml(c.detail)+'">'+escapeHtml(c.label)+'</span></td>'+
           '<td><strong class="ar-screen-player">'+escapeHtml(type)+'</strong><span class="ar-screen-muted">'+escapeHtml(provider)+' · '+escapeHtml(version)+'</span></td>'+
           '<td class="ar-screen-res"><strong>'+escapeHtml(p.ancho)+' × '+escapeHtml(p.alto)+' px</strong></td>'+
           '<td class="ar-screen-last" title="Última comunicación registrada por NextWork; no equivale a una verificación visual.">'+escapeHtml(last)+'</td>'+
-          (superadmin?'<td><div class="ar-screen-actions">'+diagnosis+edit+(diagnosis||edit?'':'—')+'</div></td>':'')+
+          '<td><div class="ar-screen-actions">'+detail+diagnosis+edit+'</div></td>'+
           '</tr>';
       }).join('')+'</tbody></table></div>';
     root.innerHTML=screenRows.length?header+table:header+empty('Todavía no hay pantallas registradas a nombre de Arcuva.');
-    if(superadmin)root.querySelectorAll('[data-edit-screen]').forEach(btn=>
+    root.querySelectorAll('[data-screen-detail]').forEach(btn=>btn.addEventListener('click',()=>openScreenDetail(btn.dataset.screenDetail)));
+     if(superadmin)root.querySelectorAll('[data-edit-screen]').forEach(btn=>
       btn.addEventListener('click',()=>window.ArcuvaScreenManage?.edit(btn.dataset.editScreen)));
     if(superadmin)root.querySelectorAll('[data-diagnose-taurus]').forEach(btn=>
       btn.addEventListener('click',()=>window.ArcuvaTaurusDiagnostic?.open(btn.dataset.diagnoseTaurus)));
+  }
+  // Consulta de pantallas para Arcuva: sin controles de modificacion ni operaciones UPDATE.
+  async function openScreenDetail(id){
+    const screen=model.screens.find(p=>p.id===id&&p.empresa_id===COMPANY_ID);
+    if(!profile||!screen)return;
+    document.getElementById('arcuvaScreenDetailModal')?.remove();
+    const wrap=document.createElement('div');
+    wrap.id='arcuvaScreenDetailModal';
+    wrap.className='admin-backdrop';
+    wrap.style.cssText='position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.7)';
+    const dialog=document.createElement('section');
+    dialog.setAttribute('role','dialog');
+    dialog.setAttribute('aria-modal','true');
+    dialog.setAttribute('aria-label','Detalle de pantalla');
+    dialog.style.cssText='width:min(780px,100%);max-height:90vh;overflow:auto;background:#172235;color:#fff;border:1px solid #536176;border-radius:16px;padding:22px;box-shadow:0 16px 50px #0008';
+    const close=()=>wrap.remove();
+    const val=(v)=>v===null||v===undefined||v===''?'—':String(v);
+    const cell=(label,value)=>'<div style="padding:12px;background:#243248;border-radius:9px;min-width:0"><div style="font-size:12px;color:#b5c7e1;margin-bottom:5px">'+escapeHtml(label)+'</div><div style="font-size:14px;overflow-wrap:anywhere">'+escapeHtml(val(value))+'</div></div>';
+    const grid=(items)=>'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:12px 0 20px">'+items.map(x=>cell(...x)).join('')+'</div>';
+    dialog.innerHTML='<div style="display:flex;justify-content:space-between;align-items:start;gap:12px"><div><h2 style="margin:0 0 6px">Detalle de pantalla</h2><p style="margin:0;color:#b5c7e1">Consulta de solo lectura · Arcuva</p></div><button type="button" class="secondary" data-close-detail>Cerrar</button></div><div id="arcuvaScreenDetailBody" style="margin-top:18px">Consultando datos…</div>';
+    wrap.appendChild(dialog);document.body.appendChild(wrap);
+    dialog.querySelector('[data-close-detail]').addEventListener('click',close);
+    wrap.addEventListener('click',e=>{if(e.target===wrap)close();});
+    const body=dialog.querySelector('#arcuvaScreenDetailBody');
+    // Releer desde la base para mostrar todos los valores vigentes del formulario.
+    const [sr,pr]=await Promise.all([
+      db.from('pantallas').select('id,nombre,ubicacion,ancho,alto,hora_inicio,hora_fin,activo,empresa_id').eq('id',id).eq('empresa_id',COMPANY_ID).maybeSingle(),
+      db.from('players').select('tipo,proveedor,estado,vnnox_player_id,vnnox_sn,version_player,vnnox_version,ultima_conexion,actualizado_en,vnnox_online_status').eq('pantalla_id',id).maybeSingle()
+    ]);
+    if(!wrap.isConnected)return;
+    if(sr.error||!sr.data){body.textContent='No se pudieron consultar los datos de la pantalla: '+(sr.error?.message||'Pantalla no disponible.');return;}
+    const p=sr.data,q=pr.data||{},connection=screenConnection(screen);
+    const stamp=(v)=>{const d=Date.parse(v||'');return Number.isFinite(d)?new Date(d).toLocaleString('es-AR'):'Sin registro';};
+    const info=[['Nombre',p.nombre],['Ubicación',p.ubicacion],['Ancho (px)',p.ancho],['Alto (px)',p.alto],['Resolución',p.ancho+' × '+p.alto+' px'],['Hora de encendido',p.hora_inicio],['Hora de apagado',p.hora_fin],['Pantalla activa',p.activo?'Sí':'No'],['ID de pantalla',p.id]];
+    const player=[['Tipo de reproductor',q.tipo||'Sin vincular'],['Proveedor',q.proveedor],['Estado de conexión',connection.label],['Detalle del estado',connection.detail],['Estado registrado',q.estado],['Versión de NextWork',q.version_player],['Versión VNNOX',q.vnnox_version],['ID del reproductor VNNOX',q.vnnox_player_id],['Número de serie Taurus (SN)',q.vnnox_sn],['Estado VNNOX',q.vnnox_online_status===1?'En línea':q.vnnox_online_status===0?'Fuera de línea':'Sin información'],['Última conexión',stamp(q.ultima_conexion)],['Última actualización',stamp(q.actualizado_en)]];
+    body.innerHTML='<h3>Datos de la pantalla</h3>'+grid(info)+'<h3>Reproductor y monitoreo</h3>'+(pr.error?'<p>No se pudieron consultar algunos datos del reproductor: '+escapeHtml(pr.error.message)+'</p>':'')+grid(player);
   }
   function render(){
     renderScreens();
