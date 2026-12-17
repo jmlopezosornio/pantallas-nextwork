@@ -2756,6 +2756,170 @@
     alert('Licencia actualizada.');
   }
 
+  // Vinculación VNNOX segura. Exclusiva del superadministrador.
+  let taurusBindingState = null;
+
+  async function taurusBindingRequest(screenId, body){
+    const headers = await getVnnoxAuthHeaders();
+    if(!headers.Authorization) throw new Error('Iniciá sesión nuevamente.');
+    const response = await fetch(
+      SUPABASE_URL + '/functions/v1/taurus-binding?screenId=' + encodeURIComponent(screenId),
+      {
+        method:body ? 'POST' : 'GET',
+        cache:'no-store',
+        headers: body ? {...headers, 'Content-Type':'application/json'} : headers,
+        ...(body ? {body:JSON.stringify(body)} : {})
+      }
+    );
+    const payload = await response.json().catch(() => null);
+    if(!response.ok || payload?.ok !== true){
+      throw new Error(payload?.error || 'No se pudo comunicar con el servicio de vinculación.');
+    }
+    return payload;
+  }
+
+  function renderTaurusBindingOptions(){
+    const state = taurusBindingState;
+    const select = $('taurusBindingDevice');
+    if(!state || !select) return;
+    const status = $('taurusBindingStatus');
+    const button = $('taurusBindingSave');
+    const query = String($('taurusBindingSearch')?.value || '').trim().toLowerCase();
+    const devices = state.devices.filter(p =>
+      [p.name,p.sn,p.playerId].some(v => String(v || '').toLowerCase().includes(query))
+    );
+    const previous = select.value;
+    select.innerHTML = '<option value="">Seleccioná el reproductor</option>' +
+      devices.map(p => '<option value="' + escapeHtml(p.playerId) + '">' +
+        escapeHtml([p.name || 'Sin nombre', 'SN: ' + p.sn, Number(p.onlineStatus) === 1 ? 'Online' : 'Offline'].join(' · ')) +
+        '</option>').join('');
+    if(devices.some(p => p.playerId === previous)) select.value = previous;
+    if(!select.value && devices.length === 1) select.value = devices[0].playerId;
+    if(!state.devices.length) status.textContent = 'No hay equipos disponibles para vincular. Comprobá que el Taurus esté registrado en VNNOX y no esté asociado a otra pantalla.';
+    else if(!devices.length) status.textContent = 'No hay coincidencias con la búsqueda.';
+    else status.textContent = devices.length + (devices.length === 1 ? ' equipo disponible.' : ' equipos disponibles.');
+    button.disabled = !select.value || state.saving;
+    updateTaurusBindingSelection();
+  }
+
+  function updateTaurusBindingSelection(){
+    const state = taurusBindingState;
+    const select = $('taurusBindingDevice');
+    if(!state || !select) return;
+    const device = state.devices.find(p => p.playerId === select.value);
+    const detail = $('taurusBindingSelected');
+    $('taurusBindingSave').disabled = !device || state.saving;
+    if(!device) { detail.textContent = ''; return; }
+    detail.textContent = 'Player ID: ' + device.playerId + ' · SN: ' + device.sn +
+      ' · Versión: ' + (device.version || 'Sin datos') +
+      (Number(device.onlineStatus) !== 1 ? ' · Equipo sin conexión: no podrá sincronizar hasta estar en línea.' : '');
+  }
+
+  async function openTaurusBinding(screenId){
+    if(!isAdmin() || !isSuperAdmin()) return;
+    const screen = cachePantallas.find(p => p.id === screenId);
+    if(!screen) return;
+    const local = screen.players?.[0];
+    if(local && local.tipo !== 'novastar_taurus') return;
+    const state = { screenId, devices:[], current:null, saving:false };
+    taurusBindingState = state;
+    $('modalRoot').innerHTML = `
+      <div class="modal-backdrop">
+        <div class="modal" style="max-width:680px;max-height:calc(100vh - 32px);overflow:auto">
+          <h3 id="taurusBindingTitle">Vincular Taurus</h3>
+          <div class="small" style="margin:4px 0 16px">${escapeHtml(screen.nombre)}</div>
+          <div id="taurusBindingCurrent" class="small" style="margin-bottom:12px"></div>
+          <div class="form-grid">
+            <div class="field full">
+              <label for="taurusBindingSearch">Buscar por nombre, SN o Player ID</label>
+              <input id="taurusBindingSearch" type="search" placeholder="Buscar equipo en VNNOX" disabled>
+            </div>
+            <div class="field full">
+              <label for="taurusBindingDevice">Reproductor disponible</label>
+              <select id="taurusBindingDevice" disabled><option>Cargando equipos de VNNOX...</option></select>
+            </div>
+          </div>
+          <div id="taurusBindingStatus" class="small" role="status" aria-live="polite" style="margin-top:12px">Consultando VNNOX...</div>
+          <div id="taurusBindingSelected" class="small" style="margin-top:8px;overflow-wrap:anywhere"></div>
+          <div class="actions" style="margin-top:20px;flex-wrap:wrap">
+            <button id="taurusBindingBack" class="btn btn-ghost">Volver</button>
+            <button id="taurusBindingRetry" class="btn btn-outline hidden">Reintentar</button>
+            <button id="taurusBindingSave" class="btn btn-primary" disabled>Vincular Taurus</button>
+          </div>
+        </div>
+      </div>`;
+    $('taurusBindingBack').onclick = () => {
+      taurusBindingState = null;
+      openScreenDetail(screenId);
+    };
+    $('taurusBindingRetry').onclick = () => openTaurusBinding(screenId);
+    $('taurusBindingSearch').oninput = renderTaurusBindingOptions;
+    $('taurusBindingDevice').onchange = updateTaurusBindingSelection;
+    $('taurusBindingSave').onclick = confirmTaurusBinding;
+    try{
+      const payload = await taurusBindingRequest(screenId);
+      if(taurusBindingState !== state || !$('taurusBindingStatus')) return;
+      state.devices = Array.isArray(payload.candidates) ? payload.candidates : [];
+      state.current = payload.current || null;
+      const replace = Boolean(state.current?.playerId);
+      $('taurusBindingTitle').textContent = replace ? 'Reemplazar Taurus' : 'Vincular Taurus';
+      $('taurusBindingSave').textContent = replace ? 'Reemplazar Taurus' : 'Vincular Taurus';
+      $('taurusBindingCurrent').textContent = replace
+        ? 'Equipo actual: SN ' + (state.current.sn || 'sin datos') + ' · Player ID ' + state.current.playerId +
+          '. Las campañas, la configuración y la licencia de la pantalla se conservan.'
+        : 'Seleccioná un controlador registrado en VNNOX. No se muestran equipos asignados a otras pantallas.';
+      $('taurusBindingSearch').disabled = false;
+      $('taurusBindingDevice').disabled = false;
+      renderTaurusBindingOptions();
+    }catch(error){
+      if(taurusBindingState !== state || !$('taurusBindingStatus')) return;
+      $('taurusBindingStatus').textContent = error.message || 'No se pudo consultar VNNOX.';
+      $('taurusBindingRetry').classList.remove('hidden');
+      $('taurusBindingDevice').innerHTML = '<option>No disponible</option>';
+    }
+  }
+
+  async function confirmTaurusBinding(){
+    const state = taurusBindingState;
+    if(!state || state.saving || !isAdmin() || !isSuperAdmin()) return;
+    const device = state.devices.find(p => p.playerId === $('taurusBindingDevice')?.value);
+    if(!device) return;
+    const replace = Boolean(state.current?.playerId);
+    const notice = (replace ? 'Reemplazar el reproductor actual por:' : 'Vincular este reproductor:') +
+      '\n\n' + (device.name || 'Taurus') + '\nSN: ' + device.sn + '\nPlayer ID: ' + device.playerId +
+      (replace ? '\n\nEl equipo anterior dejará de recibir sincronizaciones desde esta pantalla, pero puede seguir reproduciendo contenido descargado. Retiralo o detenelo desde VNNOX.' : '') +
+      (Number(device.onlineStatus) !== 1 ? '\n\nEl equipo figura offline. Esperá a que esté en línea para sincronizar.' : '') +
+      '\n\nLas campañas no se enviarán hasta que elijas Sincronizar Taurus. ¿Confirmás?';
+    if(!confirm(notice)) return;
+    state.saving = true;
+    ['taurusBindingBack','taurusBindingRetry','taurusBindingSearch','taurusBindingDevice','taurusBindingSave']
+      .forEach(id => { if($(id)) $(id).disabled = true; });
+    $('taurusBindingStatus').textContent = 'Guardando y verificando la vinculación...';
+    try{
+      const result = await taurusBindingRequest(state.screenId, {
+        playerId:device.playerId, sn:device.sn,
+        expectedLocalId:state.current?.id ?? null,
+        expectedRemoteId:state.current?.playerId ?? null
+      });
+      taurusBindingState = null;
+      try{
+        await loadPantallas();
+        await loadDashboard();
+      }catch(refreshError){ console.warn('Error al refrescar datos:',refreshError); }
+      openScreenDetail(state.screenId);
+      alert((result.replaced ? 'Taurus reemplazado' : 'Taurus vinculado') +
+        ' correctamente.\n\nSN: ' + result.player.sn +
+        '\n\nUsá Sincronizar Taurus para enviar las campañas vigentes.');
+    }catch(error){
+      if(taurusBindingState !== state || !$('taurusBindingStatus')) return;
+      $('taurusBindingStatus').textContent = (error.message || 'No se pudo guardar.') + ' Volvé a consultar el listado antes de intentar otra vez.';
+      $('taurusBindingRetry').classList.remove('hidden');
+      $('taurusBindingRetry').disabled = false;
+      $('taurusBindingBack').disabled = false;
+      // Reconsultar siempre antes de reintentar: una respuesta perdida puede haber guardado el enlace.
+    }
+  }
+
   function openScreenDetail(screenId){
     const p = cachePantallas.find(x => x.id === screenId);
     if(!p) return;
@@ -2782,9 +2946,14 @@
       actions += `<button class="btn btn-outline btn-sm" onclick="openLicenseModal('${p.id}')">Gestionar licencia</button>`;
     }
 
-    if(isAdmin() && !player?.vnnox_player_id){
+    if(isAdmin() && !player?.vnnox_player_id && player?.tipo !== 'novastar_taurus'){
       const textoVinculo = player ? 'Re-vincular Player' : 'Vincular Player';
       actions += `<button class="btn btn-primary btn-sm" onclick="crearCodigoVinculacion('${p.id}','${escapeHtml(p.nombre)}')">${textoVinculo}</button>`;
+    }
+
+    if(isAdmin() && isSuperAdmin() && (!player || player.tipo === 'novastar_taurus')){
+      const label = player?.vnnox_player_id ? 'Reemplazar Taurus' : 'Vincular Taurus';
+      actions += `<button class="btn btn-primary btn-sm" onclick="openTaurusBinding('${p.id}')">${label}</button>`;
     }
 
     if(player?.vnnox_player_id){
