@@ -10,6 +10,8 @@
   let playsRequest = 0;
   let playsReady = false;
   let playsError = '';
+  const taurus=window.NextWorkTaurus;
+  const estimateLabel=r=>r.estimation?.label||'—';
   const number = n => Number(n || 0).toLocaleString('es-AR');
 
   const svgReport = `<svg viewBox="0 0 24 24"><path d="M4 3h16v18H4z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>`;
@@ -225,8 +227,8 @@
         <div class="reports-plays-info" id="reportPlaysInfo" aria-live="polite">Seleccioná «Entre fechas» para consultar salidas registradas.</div>
         <div class="reports-table-wrap">
           <table class="reports-table">
-            <thead><tr><th>Cliente</th><th>Campaña</th><th>Vigencia</th><th>Pantallas</th><th>% Salidas</th><th>Salidas registradas</th></tr></thead>
-            <tbody id="reportBody"><tr><td colspan="6" class="reports-empty">Preparando reporte…</td></tr></tbody>
+            <thead><tr><th>Cliente</th><th>Campaña</th><th>Vigencia</th><th>Pantallas</th><th>% Salidas</th><th>Salidas registradas</th><th>Salidas estimadas Taurus</th></tr></thead>
+            <tbody id="reportBody"><tr><td colspan="7" class="reports-empty">Preparando reporte…</td></tr></tbody>
           </table>
         </div>
       </div>`;
@@ -326,7 +328,8 @@
       <td class="reports-screen-list">${r.pantallas.length ? r.pantallas.map(esc).join(', ') : 'Sin pantalla asignada'}</td>
       <td class="pct">${r.porcentaje}%</td>
       <td class="pct">${r.plays === null ? (r.unmeasured ? 'Sin medición individual' : '—') : number(r.plays) + (r.unmeasured ? ' *' : '')}</td>
-    </tr>`).join('') : '<tr><td colspan="6" class="reports-empty">No hay campañas para los filtros seleccionados.</td></tr>';
+      <td class="pct">${esc(estimateLabel(r))}</td>
+    </tr>`).join('') : '<tr><td colspan="7" class="reports-empty">No hay campañas para los filtros seleccionados.</td></tr>';
   }
 
   async function fetchPlayCounts(){
@@ -335,7 +338,7 @@
     playsError = '';
     const info = document.getElementById('reportPlaysInfo');
     if(reportMode !== 'fechas'){
-      if(info) info.textContent = 'Modo General: sin conteo. Seleccioná «Entre fechas» para consultar salidas reales de Windows/Raspberry Pi; Taurus/VNNOX no tiene medición individual verificada.';
+      if(info) info.textContent = 'Modo General: sin conteo. Seleccioná «Entre fechas» para consultar salidas registradas y estimaciones Taurus.';
       playsReady = true;
       return;
     }
@@ -365,11 +368,12 @@
       // Solo se consultan reproductores con medición por salida individual.
       // RLS limita players y reproducciones a las pantallas autorizadas.
       const allScreenIds = [...new Set(reportRows.flatMap(r => r.pantallaIds))];
-      let measurable = new Set();
+      let measurable = new Set(),taurusIds=new Set();
       if(allScreenIds.length){
         const {data:players,error:playersError} = await sb.from('players')
           .select('pantalla_id,tipo').in('pantalla_id',allScreenIds);
         if(playersError) throw new Error('No se pudieron verificar los tipos de reproductor: '+playersError.message);
+        taurusIds=new Set((players||[]).filter(p=>p.tipo==='novastar_taurus').map(p=>p.pantalla_id));
         measurable = new Set((players||[])
           .filter(p=>['windows','raspberry'].includes(String(p.tipo||'').toLowerCase()))
           .map(p=>p.pantalla_id));
@@ -393,10 +397,15 @@
       }
       if(request!==playsRequest)return;
       reportRows.forEach(r=>{const x=counts.get(r.id);r.plays=x?.count??null;r.unmeasured=x?.unmeasured??true;});
+      let estimationError=false;
+      try{const estimated=await taurus.load(sb,selectedScreen?[selectedScreen]:allScreenIds,begin,end);
+        if(request!==playsRequest)return;
+        reportRows.forEach(r=>{r.estimation=taurus.row(estimated,r.id,selectedScreen?[selectedScreen]:r.pantallaIds,taurusIds)});
+      }catch(e){if(request!==playsRequest)return;estimationError=true;reportRows.forEach(r=>{r.estimation={label:'No disponible'}});}
       const total = reportRows.reduce((sum,r)=>sum+(r.plays||0),0);
       const partial = reportRows.filter(r=>r.unmeasured).length;
       playsReady=true;
-      if(info)info.textContent='Salidas registradas en Windows/Raspberry Pi: '+number(total)+'. Campañas con pantallas sin medición individual: '+partial+'. * Conteo parcial. VNNOX/Taurus no se contabiliza. No se estiman salidas.';
+      if(info)info.textContent='Salidas registradas en Windows/Raspberry Pi: '+number(total)+'. Campañas con pantallas sin medición individual: '+partial+'. * Conteo o cobertura parcial. '+(estimationError?'Estimaciones Taurus no disponibles.':'Salidas estimadas Taurus (historial disponible): '+(reportRows.some(r=>r.estimation?.count!==null)?number(reportRows.reduce((n,r)=>n+(r.estimation?.count||0),0)):'Sin historial')+'.')+' '+taurus.notice;
       renderPlaysBody();
     }catch(err){
       if(request!==playsRequest)return;
@@ -412,7 +421,7 @@
       const d = document.getElementById('reportDesde')?.value || '';
       const h = document.getElementById('reportHasta')?.value || '';
       if(d && h && d > h){
-        document.getElementById('reportBody').innerHTML = '<tr><td colspan="6" class="reports-empty">La fecha Desde no puede ser posterior a Hasta.</td></tr>';
+        document.getElementById('reportBody').innerHTML = '<tr><td colspan="7" class="reports-empty">La fecha Desde no puede ser posterior a Hasta.</td></tr>';
         document.getElementById('reportCountText').textContent = '';
         document.getElementById('reportPlaysInfo').textContent = 'Corregí las fechas para consultar salidas.';
         playsReady=false;playsError='Período inválido';
@@ -458,7 +467,7 @@
       ? `<img src="${esc(printedLogo)}" alt="${esc(companyName)}">`
       : `<div class="brand-name">${esc(companyName)}</div>`;
     const footerBrand = isNextwork ? 'NextWork' : `${companyName} · NextWork`;
-    const rowsHtml = reportRows.map(r => `<tr><td>${esc(r.cliente)}</td><td>${esc(r.campania)}</td><td>${displayDate(r.desde)} – ${displayDate(r.hasta)}</td><td>${r.pantallas.length ? r.pantallas.map(esc).join(', ') : 'Sin pantalla asignada'}</td><td class="pct">${r.porcentaje}%</td><td class="pct">${r.plays===null ? (r.unmeasured?'Sin medición individual':'—') : number(r.plays)+(r.unmeasured?' *':'')}</td></tr>`).join('');
+    const rowsHtml = reportRows.map(r => `<tr><td>${esc(r.cliente)}</td><td>${esc(r.campania)}</td><td>${displayDate(r.desde)} – ${displayDate(r.hasta)}</td><td>${r.pantallas.length ? r.pantallas.map(esc).join(', ') : 'Sin pantalla asignada'}</td><td class="pct">${r.porcentaje}%</td><td class="pct">${r.plays===null ? (r.unmeasured?'Sin medición individual':'—') : number(r.plays)+(r.unmeasured?' *':'')}</td><td class="pct">${esc(estimateLabel(r))}</td></tr>`).join('');
     const w = window.open('', '_blank', 'width=1200,height=800');
     if(!w){ alert('El navegador bloqueó la ventana de impresión.'); return; }
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Reporte de Clientes y Campañas</title><style>
@@ -466,8 +475,8 @@
     </style></head><body>
       <div class="head"><div class="brand">${printBrand}</div><div class="title"><h1>Reporte de Clientes y Campañas</h1><p>Sistema de Gestión de Pantallas</p></div></div>
       <div class="filters"><div><strong>Período:</strong> ${esc(currentPeriodLabel())}</div><div><strong>Cliente:</strong> ${esc(selectedText('reportCliente','Todos'))}</div><div><strong>Campaña:</strong> ${esc(selectedText('reportCampania','Todas'))}</div><div><strong>Pantalla:</strong> ${esc(selectedText('reportPantalla','Todas'))}</div></div>
-      <table><thead><tr><th>Cliente</th><th>Campaña</th><th>Vigencia</th><th>Pantallas</th><th>% Salidas</th><th>Salidas registradas</th></tr></thead><tbody>${rowsHtml}</tbody></table>
-      <div class="footer"><span>Reporte generado el ${new Date().toLocaleString('es-AR')}</span><span>${esc(footerBrand)}</span></div>
+      <table><thead><tr><th>Cliente</th><th>Campaña</th><th>Vigencia</th><th>Pantallas</th><th>% Salidas</th><th>Salidas registradas</th><th>Salidas estimadas Taurus</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+      <p style="font-size:10px;color:#475569">${esc(taurus.notice)} * Cobertura parcial; sin historial no equivale a cero.</p><div class="footer"><span>Reporte generado el ${new Date().toLocaleString('es-AR')}</span><span>${esc(footerBrand)}</span></div>
       <script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script>
     </body></html>`);
     w.document.close();

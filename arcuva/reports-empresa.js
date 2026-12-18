@@ -19,6 +19,8 @@ function measurementScreenIds(){
   .map(p=>p.pantalla_id));
 }
 const noMeasurement='Sin medición individual';
+const taurus=window.NextWorkTaurus;
+const estimateLabel=r=>r.estimation?.label||'—';
 const allowed=()=>base.getProfile()&& (base.getProfile().empresa_id===tenant||base.getProfile().es_superadmin===true);
 const selectedText=(id,fallback)=>$(id)?.selectedOptions?.[0]?.textContent||fallback;
 const matches=(c,from,to)=>(!to||iso(c.fecha_desde)<=to)&&(!from||iso(c.fecha_hasta)>=from);
@@ -76,17 +78,17 @@ function readRows(){
 }
 function reportCells(r){
  const plays=r.plays===null?(r.unmeasured?noMeasurement:'—'):number(r.plays);
- return '<tr><td>'+esc(r.cliente)+'</td><td><strong>'+esc(r.campania)+'</strong></td><td class="rpt-dates">'+display(r.desde)+' – '+display(r.hasta)+'</td><td>'+esc(r.pantallas.join(', ')||'Sin pantalla')+'</td><td class="rpt-pct">'+r.pct+'%</td><td class="rpt-pct">'+plays+'</td></tr>';
+ return '<tr><td>'+esc(r.cliente)+'</td><td><strong>'+esc(r.campania)+'</strong></td><td class="rpt-dates">'+display(r.desde)+' – '+display(r.hasta)+'</td><td>'+esc(r.pantallas.join(', ')||'Sin pantalla')+'</td><td class="rpt-pct">'+r.pct+'%</td><td class="rpt-pct">'+plays+'</td><td class="rpt-pct">'+esc(estimateLabel(r))+'</td></tr>';
 }
 function updateReportBody(){
  const body=$('rptBody');if(!body)return;
- body.innerHTML=rows?.length?rows.map(reportCells).join(''):'<tr><td colspan="6" class="rpt-empty">No hay campañas para los filtros seleccionados.</td></tr>';
+ body.innerHTML=rows?.length?rows.map(reportCells).join(''):'<tr><td colspan="7" class="rpt-empty">No hay campañas para los filtros seleccionados.</td></tr>';
 }
 async function fetchCounts(){
  const seq=++countRequest;
  countsReady=false;countIssue='';
  if(mode!=='fechas'){
-   $('rptPlaysInfo').textContent='Modo General: sin conteo. Seleccioná «Entre fechas» para ver salidas individuales de Windows/Raspberry Pi; Taurus/VNNOX no se mide por campaña.';
+   $('rptPlaysInfo').textContent='Modo General: sin conteo. Seleccioná «Entre fechas» para consultar las salidas registradas y las estimaciones Taurus.';
    countsReady=true;return;
  }
  const from=$('rptDesde')?.value||'',to=$('rptHasta')?.value||'',selectedScreen=$('rptPantalla')?.value||'';
@@ -99,6 +101,8 @@ async function fetchCounts(){
  const end=toExclusive.toISOString().slice(0,10)+'T00:00:00-03:00';
  const begin=from+'T00:00:00-03:00';
  const counts=new Map();
+ const filteredIds=[...new Set(selectedScreen?[selectedScreen]:rows.flatMap(r=>r.pantallaIds))];
+ const taurusIds=new Set((current().playerRows||[]).filter(p=>p.tipo==='novastar_taurus').map(p=>p.pantalla_id));
  const measurable=measurementScreenIds();
  const playersUnknown=current().playerQueryFailed===true;
  try{
@@ -128,6 +132,12 @@ async function fetchCounts(){
      r.plays=c?.count??null;
      r.unmeasured=c?.unmeasured??true;
    });
+   let estimationError=false;
+   try{
+     const estimated=await taurus.load(db,filteredIds,begin,end);
+     if(seq!==countRequest)return;
+     rows.forEach(r=>{r.estimation=taurus.row(estimated,r.id,selectedScreen?[selectedScreen]:r.pantallaIds,taurusIds)});
+   }catch(e){if(seq!==countRequest)return;estimationError=true;rows.forEach(r=>{r.estimation={label:'No disponible'}});}
    const measuredRows=rows.filter(r=>r.plays!==null);
    const total=measuredRows.reduce((sum,r)=>sum+r.plays,0);
    const unmeasured=rows.filter(r=>r.unmeasured).length;
@@ -136,7 +146,7 @@ async function fetchCounts(){
     ?'No se pudo comprobar el tipo de reproductor. No se muestran salidas no verificadas.'
     :'Salidas registradas por reproductores Windows/Raspberry Pi: '+number(total)+
      '. Campañas con pantallas sin medición individual: '+unmeasured+'.')+
-     ' VNNOX/Taurus no se contabiliza. Las salidas se basan exclusivamente en eventos individuales de reproducción.';
+     (estimationError?' Estimaciones Taurus no disponibles.':' Salidas estimadas Taurus (historial disponible): '+(rows.some(r=>r.estimation?.count!==null)?number(rows.reduce((n,r)=>n+(r.estimation?.count||0),0)):'Sin historial')+'.')+' * Cobertura parcial. '+taurus.notice;
    updateReportBody();
  }catch(err){
    if(seq!==countRequest)return;
@@ -151,7 +161,7 @@ function render(){
  const body=$('rptBody');if(!body)return;
  ++countRequest;
  if(rows===null){
-   body.innerHTML='<tr><td colspan="6" class="rpt-empty">La fecha Desde no puede ser posterior a Hasta.</td></tr>';
+   body.innerHTML='<tr><td colspan="7" class="rpt-empty">La fecha Desde no puede ser posterior a Hasta.</td></tr>';
    $('rptCount').textContent='';$('rptSummary').textContent='Revisá el período seleccionado';
    $('rptPlaysInfo').textContent='Corregí las fechas para consultar salidas.';
    return;
@@ -207,7 +217,7 @@ async function printReport(){
    await loadReportPdfLibraries();
    const logo=await reportLogoPng();
    const doc=new window.jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
-   const width=297,height=210,left=12,right=12,bottom=20;
+   const width=297,height=210,left=12,right=12,bottom=30;
    const filters=[
      'Período: '+labelPeriod(),
      'Cliente: '+selectedText('rptCliente','Todos'),
@@ -242,23 +252,25 @@ async function printReport(){
      // Pie institucional original, colocado dentro del área imprimible del A4.
      doc.setDrawColor(204,213,225);doc.setLineWidth(0.25);doc.line(left,height-bottom+1,width-right,height-bottom+1);
      doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(100,116,139);
-     doc.text('Reporte generado el '+footerDate,left,height-bottom+6);
-     doc.text('Arcuva · Powered by NextWork',width-right,height-bottom+6,{align:'right'});
+     doc.setTextColor(100,116,139);doc.setFontSize(7);
+     doc.text(doc.splitTextToSize(taurus.notice+' * Cobertura parcial; sin historial no equivale a cero.',width-left-right),left,height-bottom+5);
+     doc.setFontSize(8);doc.text('Reporte generado el '+footerDate,left,height-bottom+17);
+     doc.text('Arcuva · Powered by NextWork',width-right,height-bottom+17,{align:'right'});
    };
    const body=rows.map(r=>[
      r.cliente,r.campania,display(r.desde)+' – '+display(r.hasta),
      r.pantallas.join(', ')||'Sin pantalla',r.pct+'%',
-     r.plays===null?(r.unmeasured?noMeasurement:'—'):number(r.plays)
+     r.plays===null?(r.unmeasured?noMeasurement:'—'):number(r.plays),estimateLabel(r)
    ]);
    doc.autoTable({
-     head:[['Cliente','Campaña','Vigencia','Pantallas','% Salidas','Salidas registradas']],
+     head:[['Cliente','Campaña','Vigencia','Pantallas','% Salidas','Salidas registradas','Salidas estimadas Taurus']],
      body,startY:66,
      margin:{top:43,bottom:bottom+12,left,right},
      theme:'grid',
      styles:{font:'helvetica',fontSize:8,cellPadding:2.3,overflow:'linebreak',lineColor:[220,229,238],lineWidth:0.18,textColor:[23,36,59],valign:'middle'},
      headStyles:{fillColor:[13,69,123],textColor:[255,255,255],fontStyle:'bold',fontSize:8.3,cellPadding:3},
      alternateRowStyles:{fillColor:[244,247,251]},
-     columnStyles:{0:{cellWidth:36},1:{cellWidth:42},2:{cellWidth:40},3:{cellWidth:111},4:{cellWidth:19},5:{cellWidth:25}},
+     columnStyles:{0:{cellWidth:33},1:{cellWidth:40},2:{cellWidth:38},3:{cellWidth:88},4:{cellWidth:18},5:{cellWidth:27},6:{cellWidth:29}},
      rowPageBreak:'avoid',
      didDrawPage:data=>drawFrame(data.pageNumber)
    });

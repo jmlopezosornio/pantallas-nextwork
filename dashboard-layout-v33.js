@@ -149,7 +149,7 @@
         <div id="nwClients" class="nw-value">—</div>
       </div>
     </div>
-    <div class="nw-bottom">
+    <section id="nwTaurusEstimaciones" class="nw-panel" style="min-height:0;margin:0 0 20px;padding:20px"></section><div class="nw-bottom">
       <section class="nw-panel">
         <h2 class="nw-panel-title"><span class="nw-title-icon">${nwIcon("ranking")}</span> Elemento con más campañas (Top 5)</h2>
         <table class="nw-table">
@@ -205,6 +205,7 @@
 
   function renderNewDashboard(){
     const screens = cachePantallas || [];
+    if(typeof sb!=='undefined' && screens.length) void window.NextWorkTaurus?.dashboard(document.getElementById('nwTaurusEstimaciones'),sb,screens.map(s=>s.id));
     const campaigns = cacheCampanias || [];
     const clients = cacheClientes || [];
     const online = screens.filter(s => s._estadoReal === 'online').length;
