@@ -254,7 +254,7 @@
     const groupLayoutScript = '<script src="./groups-layout-v32.js?v=' + assetVersion + '">' + '<' + '/script>';
     const dashboardScript = '<script src="./dashboard-layout-v33.js?v=' + assetVersion + '">' + '<' + '/script>';
     const reportsScript = '<script src="./reports-admin.js?v=' + assetVersion + '">' + '<' + '/script>';
-    html = html.replace('</body>', editScript + campaignLayoutScript + groupLayoutScript + dashboardScript + reportsScript + '</body>');
+    html = html.replace('</body>', editScript + campaignLayoutScript + groupLayoutScript + '<script src="./taurus-estimaciones.js?v=' + assetVersion + '">' + '<' + '/script>' + dashboardScript + reportsScript + '</body>');
 
     document.open();
     document.write(html);

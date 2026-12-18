@@ -126,6 +126,7 @@ function update(){
  const data=base.getModel();
  current={...data,screens:(data.screens||[]).filter(s=>s.empresa_id===company),campaigns:(data.campaigns||[]).filter(c=>!c.eliminada)};
  const screens=current.screens,campaigns=current.campaigns,active=activeCampaigns();
+ if(!$('page-resumen').classList.contains('hidden'))void window.NextWorkTaurus?.dashboard($('arcuvaTaurusEstimaciones'),base.db,screens.map(s=>s.id));
  const statuses=screens.map(s=>base.screenConnection(s));
  const online=statuses.filter(s=>s.cls==='nw-connection-online').length;
  const unknown=statuses.filter(s=>s.cls==='nw-connection-unknown').length;
