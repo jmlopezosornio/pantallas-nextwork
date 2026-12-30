@@ -1,6 +1,6 @@
 # NextWork Facturación V18 — revisión de homologación, 30/12/2026
 
-**Publicación inicial controlada. No emite en producción. La primera Factura C autorizada y la V15 quedan intactas.** Esta rama es una propuesta revisable, no una versión habilitada. El proyecto Pantallas también administra pantallas en servicio: no aplicar cambios ajenos a los archivos listados.
+**Backend V18 publicado en modo de consulta (30/12/2026). No emite en producción. La primera Factura C autorizada y la V15 quedan intactas.** Esta rama conserva el frontend de pruebas pendiente de publicación; la nueva función alojada tiene emisión y recuperación bloqueadas. El proyecto Pantallas también administra pantallas en servicio: no aplicar cambios ajenos a los archivos listados.
 
 ## Archivos y explicación en lenguaje simple
 
@@ -11,7 +11,7 @@
 | facturacion-v18/supabase/functions/facturacion-autorizacion-homo-test/core.mjs (nuevo) | Recalcula importe en centavos, valida documento y fechas, arma una solicitud C y verifica las respuestas. Es comprobable sin red. |
 | facturacion-v18/supabase/functions/facturacion-autorizacion-homo-test/wsaa.ts (nuevo) | Reutiliza el mecanismo WSAA de V15 y el cache cifrado existente; el CUIT se toma de la configuración de servidor y no se copia ningún valor de credencial. Solo usa endpoints de homologación, sin seguir redirecciones. En la V18 se actualizó node-forge a 1.6.0 y se corrigió el tipo del buffer AES-GCM. |
 | facturacion-v18/supabase/config.toml (nuevo) | Mantiene la verificación JWT habilitada. El servidor verifica adicionalmente la identidad y el permiso. |
-| facturacion-v18/sql/arca_homo_v18.sql (nuevo, NO aplicado) | Crea una tabla independiente con unicidad de número, sin acceso del navegador, estados protegidos e identificador idempotente. |
+| facturacion-v18/sql/arca_homo_v18.sql (nuevo, aplicado 30/12/2026) | Crea una tabla independiente con unicidad de número, sin acceso del navegador, estados protegidos e identificador idempotente. |
 | facturacion-v18/tests/core.test.mjs (nuevo) | Ensayos de reglas y SOAP ficticio, sin emitir CAE, más inspecciones estáticas de seguridad y SQL. |
 | facturacion-v18/tests/db-smoke.sql (nuevo) | Comprobación de restricciones en una base local desechable. Ejecutado satisfactoriamente en PostgreSQL local; no en Pantallas. |
 | facturacion-v18/tests/runtime-harness.mjs (nuevo) | Prueba Deno con el cliente Supabase real, respuestas HTTP ficticias, cache cifrado y firma WSAA efímera. Sin permiso de acceso a la red. |
@@ -104,4 +104,14 @@ Los IDs T-01 a T-12 se usan aquí como correspondencia de trabajo con las priori
 
 ## Reversión y limitaciones
 
-Desactivar el flag inmediatamente; mantener registros, no borrar ni renumerar comprobantes. Revertir únicamente el frontend de pruebas al commit base si es necesario. No borrar la función hasta conciliar las operaciones pendientes. El historial y PDF existentes muestran la primera prueba V15, no la nueva factura; completar en etapa 2 desde los datos persistidos. Esta revisión no ejecutó comandos de despliegue, no alteró Pantallas y no contactó a WSFE para obtener un CAE. La validación del runtime alojado en Supabase (el runtime Deno local ya pasó), el manejo WSAA bajo concurrencia entre funciones existentes, el catálogo y la respuesta exacta de ARCA permanecen pendientes. Se conserva el mecanismo de cache existente; V18 no sobrescribe un ticket válido con un marcador de rechazo.
+Desactivar el flag inmediatamente; mantener registros, no borrar ni renumerar comprobantes. Revertir únicamente el frontend de pruebas al commit base si es necesario. No borrar la función hasta conciliar las operaciones pendientes. El historial y PDF existentes muestran la primera prueba V15, no la nueva factura; completar en etapa 2 desde los datos persistidos. La revisión inicial no alteró Pantallas. La publicación controlada posterior creó solo la tabla y la función V18; no contactó a WSFE para obtener un CAE. La validación del runtime alojado en Supabase (el runtime Deno local ya pasó), el manejo WSAA bajo concurrencia entre funciones existentes, el catálogo y la respuesta exacta de ARCA permanecen pendientes. Se conserva el mecanismo de cache existente; V18 no sobrescribe un ticket válido con un marcador de rechazo.
+
+
+## Acta de publicación controlada — 30/12/2026
+
+- Proyecto Pantallas verificado: ACTIVE_HEALTHY. Migración `arca_homo_v18_comprobantes` aplicada con éxito. Tabla vacía (0 registros), RLS habilitada, dos índices únicos parciales, trigger de control de transiciones activo; anon y authenticated sin permisos; backend puede leer, insertar y actualizar, no borrar.
+- Edge Function nueva `facturacion-autorizacion-homo-test`, versión 1, ACTIVE, JWT obligatorio. Los tres archivos descargados tras la publicación coinciden exactamente con los archivos revisados. Bloqueo de publicación controlada activo: solo consulta de estado, emisión y recuperación desactivadas independientemente del flag de ambiente.
+- Las 14 funciones existentes conservaron sus versiones y hashes; V15 continúa activa. Factura C de homologación número 1 continúa autorizada. Ninguna nueva factura V18.
+- El asesor de seguridad notifica RLS sin políticas (INFO): intencional, porque los clientes web no pueden acceder directamente. El acceso de backend fue verificado por permisos.
+- Pruebas locales: 14 de reglas, 11 del flujo simulado, 13 de PostgreSQL local y 4 de publicación controlada; sin vulnerabilidades reportadas en la auditoría de dependencias. No constituyen 42 pruebas fiscales independientes.
+- La llamada de publicación fue aceptada: no hubo bloqueo de OpenAI en esa operación. No se hizo prueba de invocación autenticada en el runtime alojado, ni se publicó el frontend, ni se modificó ninguna configuración secreta. Próxima etapa: probar la consulta de estado desde un usuario autorizado, sin habilitar emisión.
