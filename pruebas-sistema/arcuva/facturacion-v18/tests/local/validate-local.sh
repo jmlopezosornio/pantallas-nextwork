@@ -25,6 +25,12 @@ sed 's#../supabase/functions/facturacion-autorizacion-homo-test/#./check/#g' "$R
 export DENO_DIR="$TMP/deno-cache"
 cd "$HERE"
 "$DENO" check --cached-only --node-modules-dir=manual --no-lock "$TMP/check/index.ts"
+"$DENO" run --cached-only --node-modules-dir=manual --no-lock --allow-env "$TMP/runtime-harness.mjs" --publicacion-controlada
+# Full authorization suite: only in the isolated, temporary copy with mocked HTTP.
+# The committed and deployable source remains locked.
+grep -Fq 'const PUBLICACION_CONTROLADA: boolean = true;' "$TMP/check/index.ts"
+sed -i 's/const PUBLICACION_CONTROLADA: boolean = true;/const PUBLICACION_CONTROLADA: boolean = false;/' "$TMP/check/index.ts"
+"$DENO" check --cached-only --node-modules-dir=manual --no-lock "$TMP/check/index.ts"
 "$DENO" run --cached-only --node-modules-dir=manual --no-lock --allow-env "$TMP/runtime-harness.mjs"
 node --test "$ROOT/tests/core.test.mjs"
 node --check "$ROOT/../facturacion.js"

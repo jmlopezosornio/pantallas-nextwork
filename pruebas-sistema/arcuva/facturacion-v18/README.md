@@ -1,6 +1,6 @@
 # NextWork Facturación V18 — revisión de homologación, 30/12/2026
 
-**No desplegado. No emite en producción. La primera Factura C autorizada y la V15 quedan intactas.** Esta rama es una propuesta revisable, no una versión habilitada. El proyecto Pantallas también administra pantallas en servicio: no aplicar cambios ajenos a los archivos listados.
+**Publicación inicial controlada. No emite en producción. La primera Factura C autorizada y la V15 quedan intactas.** Esta rama es una propuesta revisable, no una versión habilitada. El proyecto Pantallas también administra pantallas en servicio: no aplicar cambios ajenos a los archivos listados.
 
 ## Archivos y explicación en lenguaje simple
 
@@ -27,7 +27,7 @@ No se modifica: V15 de arca-homologacion-arcuva-test ni su experimental-status, 
 - R-07: ante timeout/respuesta inválida se llama FECompConsultar. Solo se recupera si los campos coinciden con el registro. Un 602 aislado NO libera el número ni provoca reenvío. En caso incierto que no pueda conciliarse se necesita revisión humana; no se ofrece un botón de reenvío ni una edición directa de estados.
 - R-03/R-04/R-05: CUIT y punto de venta de ambiente de servidor; cantidades en milésimas, precio en centavos, multiplicación entera y redondeo por renglón. El total del navegador se usa solo para detectar discrepancias. Neto = total, IVA/tributos/exento/no gravado = 0; no se manda array IVA. Se mantiene el tope de prueba V17 de ARS 1.000.000 (no es un umbral legal).
 - R-08: PENDIENTE → APROBADO / RECHAZADO / ERROR; ERROR → APROBADO solamente por conciliación. Una autorización no se modifica. Un fallo de base de datos no genera otro envío.
-- R-13: ambiente exacto homologacion, endpoints de homologación constantes, flag positivo explícito; se impide redirección. La recuperación puede consultar ARCA aunque el flag de emisión quede apagado.
+- R-13: ambiente exacto homologacion, endpoints de homologación constantes, flag positivo explícito; se impide redirección. La recuperación puede consultar ARCA aunque el flag de emisión quede apagado, únicamente en una futura versión autorizada. La publicación inicial tiene además `PUBLICACION_CONTROLADA: boolean = true`: solo permite consultar estado, sin contacto con ARCA, incluso si el flag de ambiente fuera true.
 - R-14: usuario autenticado por Auth y superadministrador activo consultado en la tabla usuarios; no basta una clave de API ni datos editables del usuario. RLS, grants y sin DELETE para el rol de servicio.
 - R-01: autorización única mediante FECAESolicitar, comprobante C tipo 11; número, identidad, fecha, resultado, CAE y vencimiento comprobados antes de persistir. La aprobación simulada NO equivale a integración real.
 - La API nueva es independiente para preservar V15; esta decisión no autoriza a eludir controles de plataforma.
@@ -69,6 +69,8 @@ npm audit --omit=dev
 npm run validate
 ```
 
+La publicación controlada se prueba con el flag de ambiente activado para comprobar que no emite ni recupera ni llama a ARCA. La suite completa de emisión simulada se ejecuta con el bloqueo desactivado exclusivamente en una copia temporal sin permiso de red; el código publicado sigue bloqueado.
+
 El runner crea y destruye una base PostgreSQL local con datos ficticios en un directorio temporal, comprueba su identidad antes de cualquier SQL y utiliza el puerto de loopback 55438. Si el puerto está ocupado falla; nunca apunta a Pantallas. Conserva dependencias exactas mediante package-lock.json. La prueba Deno utiliza exclusivamente artefactos locales y no dispone de permiso de red. Los resultados se solapan parcialmente: no equivalen a 38 escenarios de homologación fiscal independientes.
 
 ## Lista de aceptación para homologación
@@ -98,7 +100,7 @@ Los IDs T-01 a T-12 se usan aquí como correspondencia de trabajo con las priori
 4. Desde el checkout de despliegue, incorporar la carpeta de la función nueva en `supabase/functions/facturacion-autorizacion-homo-test/` y la sección de config JWT en el config existente sin sobrescribir otras configuraciones. Ejecutar `deno check`, pruebas locales y un escaneo de secretos. Con la sesión local autorizada, `supabase login`, `supabase projects list`, `supabase link --project-ref <REF_PANTALLAS_VERIFICADA>`. Verificar que no hay migraciones inesperadas. Si se usa CLI, solo tras `supabase db push --dry-run` que muestre la migración revisada y nada más, aplicar con `supabase db push`; no usar si existe divergencia. Revisar la tabla resultante y sus grants; ejecutar asesores de base de datos. No ejecutar tests/db-smoke.sql en Pantallas.
 5. Con emisión variable apagada: `supabase functions deploy facturacion-autorizacion-homo-test`. No usar `--no-verify-jwt`, no desplegar todas las funciones ni tocar V15. En el panel, confirmar slug, versión, JWT y ausencia de secretos en el código. Si un control rechaza una operación, detenerse, guardar el error exacto redactado para soporte y no tratar de eludirlo.
 6. Publicar únicamente el nuevo frontend de la ruta de pruebas autorizada tras revisar diferencias. Validar status desde el formulario, confirmar que el botón de emisión permanece deshabilitado y probar permisos. Mantener el resto de la interfaz y V15 intactos.
-7. Solo tras aprobar T-01 a T-04 y T-09 a T-12 y con autorización expresa del titular, habilitar temporalmente el flag en homologación y ejecutar T-05 con datos ficticios. Si algún resultado es incierto, apagar el flag y consultar, sin reenviar. Apagar nuevamente el flag al finalizar. No usar datos reales; esta prueba no tiene validez fiscal.
+7. Solo tras aprobar T-01 a T-04 y T-09 a T-12 y con autorización expresa del titular, publicar una versión revisada que retire el bloqueo `PUBLICACION_CONTROLADA` y habilitar temporalmente el flag en homologación y ejecutar T-05 con datos ficticios. Si algún resultado es incierto, apagar el flag y consultar, sin reenviar. Apagar nuevamente el flag al finalizar. No usar datos reales; esta prueba no tiene validez fiscal.
 
 ## Reversión y limitaciones
 

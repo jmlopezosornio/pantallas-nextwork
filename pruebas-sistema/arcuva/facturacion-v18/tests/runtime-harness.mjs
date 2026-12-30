@@ -99,6 +99,17 @@ assert.equal((await req({action:'status'},'bad')).status,401);
 assert.equal((await req({action:'status'},'common')).status,403);
 assert.equal((await req({action:'status'},'inactive')).status,403);
 assert.equal((await req({action:'status'},'admin','https://untrusted.invalid')).status,403);ok('Real Supabase SDK auth path + membership and origin guards work against mock responses');
+if(Deno.args.includes('--publicacion-controlada')){
+ Deno.env.set('ARCA_HOMO_EMISION_VARIABLE_ENABLED','true');
+ const locked=await req({action:'status'});
+ assert.equal(locked.status,200);assert.equal(locked.body.emisionHabilitada,false);
+ assert.equal((await req(action(crypto.randomUUID()))).status,403);
+ assert.equal((await req({action:'recover',requestId:crypto.randomUUID()})).status,403);
+ assert.equal(rows.length,0);assert.equal(soapCalls.length,0);assert.equal(wsaaCalls,0);
+ ok('Deployment lock overrides enabled variable; no reservation, WSAA or WSFE');
+ console.log('CONTROLLED PUBLICATION checks:',passed);
+ Deno.exit(0);
+}
 Deno.env.set('ARCA_HOMO_EMISION_VARIABLE_ENABLED','true');const id=crypto.randomUUID();
 const approve=await req(action(id));assert.equal(approve.status,200,JSON.stringify(approve));assert.equal(approve.body.registro.estado,'APROBADO');assert.equal(approve.body.registro.numero,2);assert.equal(approve.body.registro.total,1.01);
 assert.deepEqual(soapCalls,['FEParamGetCondicionIvaReceptor','FECompUltimoAutorizado','FECAESolicitar']);ok('Runtime with real SDK + cached encrypted synthetic TA builds one authorized mock C');

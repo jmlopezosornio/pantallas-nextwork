@@ -13,7 +13,12 @@ const headers = {
 };
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers });
 const fail = (error: string, status = 400) => response({ok:false,ambiente:"homologacion",emisionFiscal:false,error},status);
-const cfgNow = () => configFrom((key: string) => Deno.env.get(key));
+// Initial controlled publication: even a pre-existing enabled environment flag cannot emit.
+const PUBLICACION_CONTROLADA: boolean = true;
+const cfgNow = () => {
+ const cfg = configFrom((key: string) => Deno.env.get(key));
+ return {...cfg,enabled:!PUBLICACION_CONTROLADA&&cfg.enabled};
+};
 const select = "id,owner_id,ambiente,emisor,punto_venta,tipo,numero,estado,datos,respuesta,creado_en,actualizado_en";
 const entities:Record<string,string>={"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;"};
 const xmlEscape = (s:string) => s.replace(/[&<>"']/g,c=>entities[c]||c);
@@ -109,6 +114,7 @@ Deno.serve(async(req:Request)=>{
    if(id!==undefined&&(typeof id!=="string"||!UUID.test(id)))return fail("Identificador inválido.");
    return result(id?await readOwned(db,id,uid):await latestOwned(db,uid));
   }
+  if(PUBLICACION_CONTROLADA)return fail("Publicación controlada: emisión y recuperación desactivadas.",403);
   if(!UUID.test(typeof id==="string"?id:""))return fail("Identificador de operación requerido.");
   if(body.action==="recover"){
    const row=await readOwned(db,id,uid);
