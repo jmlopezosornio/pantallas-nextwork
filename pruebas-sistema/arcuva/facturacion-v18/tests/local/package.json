@@ -1,0 +1,15 @@
+{
+  "name": "nextwork-v18-validacion-local",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"validate": "bash validate-local.sh"},
+  "dependencies": {
+    "@embedded-postgres/linux-x64": "17.12.0-beta.19",
+    "@supabase/supabase-js": "2.57.2",
+    "@types/node-forge": "1.3.14",
+    "deno": "2.9.10",
+    "node-forge": "1.6.0",
+    "pg": "8.23.1"
+  }
+}

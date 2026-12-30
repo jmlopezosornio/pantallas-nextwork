@@ -1,0 +1,2 @@
+[functions.facturacion-autorizacion-homo-test]
+verify_jwt = true
