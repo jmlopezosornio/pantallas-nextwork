@@ -1,6 +1,7 @@
 // Reuses V15 WSAA ticket cache and signing; secret values are read at runtime only.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
-import forge from "npm:node-forge@1.3.1";
+import { createClient } from "npm:@supabase/supabase-js@2.57.2";
+// @deno-types="npm:@types/node-forge@1.3.14"
+import forge from "npm:node-forge@1.6.0";
 const WSAA_HOMO = "https://wsaahomo.afip.gov.ar/ws/services/LoginCms";
 const ESC = (v: string) => v.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }[c] || c));
 const XMLTEXT = (xml: string, name: string) => {
@@ -24,7 +25,7 @@ export function vaultClient(){
 function b64(bytes:Uint8Array):string{
  let out="";for(let i=0;i<bytes.length;i++)out+=String.fromCharCode(bytes[i]);return btoa(out);
 }
-function unb64(s:string):Uint8Array{
+function unb64(s:string){
  return Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 }
 async function cipherKey(privateKeyPem:string){

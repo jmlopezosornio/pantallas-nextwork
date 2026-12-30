@@ -9,11 +9,13 @@
 | facturacion.js (existente, modificado solo en pruebas) | Agrega consultar estado, emisión con confirmación y recuperación. Conserva los botones V15, el historial y el PDF previo. Corrige el redondeo mostrado para que coincida con el servidor. Guarda solo un identificador opaco por usuario en el navegador. |
 | facturacion-v18/supabase/functions/facturacion-autorizacion-homo-test/index.ts (nuevo) | Comprueba una sesión y el permiso de superadministrador activo, consulta ARCA y reserva, emite una sola vez y guarda el resultado. Nunca acepta un número del navegador. |
 | facturacion-v18/supabase/functions/facturacion-autorizacion-homo-test/core.mjs (nuevo) | Recalcula importe en centavos, valida documento y fechas, arma una solicitud C y verifica las respuestas. Es comprobable sin red. |
-| facturacion-v18/supabase/functions/facturacion-autorizacion-homo-test/wsaa.ts (nuevo) | Reutiliza el mecanismo WSAA de V15 y el cache cifrado existente; el CUIT se toma de la configuración de servidor y no se copia ningún valor de credencial. Solo usa endpoints de homologación, sin seguir redirecciones. |
+| facturacion-v18/supabase/functions/facturacion-autorizacion-homo-test/wsaa.ts (nuevo) | Reutiliza el mecanismo WSAA de V15 y el cache cifrado existente; el CUIT se toma de la configuración de servidor y no se copia ningún valor de credencial. Solo usa endpoints de homologación, sin seguir redirecciones. En la V18 se actualizó node-forge a 1.6.0 y se corrigió el tipo del buffer AES-GCM. |
 | facturacion-v18/supabase/config.toml (nuevo) | Mantiene la verificación JWT habilitada. El servidor verifica adicionalmente la identidad y el permiso. |
 | facturacion-v18/sql/arca_homo_v18.sql (nuevo, NO aplicado) | Crea una tabla independiente con unicidad de número, sin acceso del navegador, estados protegidos e identificador idempotente. |
 | facturacion-v18/tests/core.test.mjs (nuevo) | Ensayos de reglas y SOAP ficticio, sin emitir CAE, más inspecciones estáticas de seguridad y SQL. |
-| facturacion-v18/tests/db-smoke.sql (nuevo) | Comprobación de restricciones en una base local desechable. No ejecutado en el proyecto Pantallas. |
+| facturacion-v18/tests/db-smoke.sql (nuevo) | Comprobación de restricciones en una base local desechable. Ejecutado satisfactoriamente en PostgreSQL local; no en Pantallas. |
+| facturacion-v18/tests/runtime-harness.mjs (nuevo) | Prueba Deno con el cliente Supabase real, respuestas HTTP ficticias, cache cifrado y firma WSAA efímera. Sin permiso de acceso a la red. |
+| facturacion-v18/tests/local/ (nuevo) | Herramienta reproducible de pruebas de PostgreSQL y Deno, con dependencias exactas y package-lock; solo Linux x64. |
 | facturacion-v18/README.md (nuevo) | Guía y criterios de aceptación. |
 
 No se modifica: V15 de arca-homologacion-arcuva-test ni su experimental-status, facturacion-validacion-borrador-test, facturacion-catalogos-homo-test, facturacion-historial-homo-test, cache WSAA, tabla de primera prueba, reproductores ni archivo facturacion.js de la raíz. El nuevo registro y el PDF variable se integrarán al historial general en la segunda etapa. El registro V18 conserva solo los datos fiscales y renglones necesarios para la conciliación; nombres/domicilios definitivos para PDF quedan fuera de esta etapa. No se consulta padrón fiscal.
@@ -49,7 +51,25 @@ node --test facturacion-v18/tests/core.test.mjs
 deno check facturacion-v18/supabase/functions/facturacion-autorizacion-homo-test/index.ts
 ```
 
-Los ensayos Node se ejecutaron con Node 24, 14 de 14 aprobados. Las inspecciones SQL y de acceso en esos ensayos son estáticas; falta verificar PostgreSQL y el runtime Deno de Supabase. En un proyecto LOCAL desechable de Supabase, crear una migración con el CLI, copiar arca_homo_v18.sql y aplicar **solo localmente**; ejecutar tests/db-smoke.sql mediante cliente PostgreSQL local. Probar concurrencia real desde dos conexiones: las dos intentan reservar la misma serie/número; la segunda debe esperar y fallar por unicidad al confirmar la primera. Nunca apuntar este smoke test a Pantallas.
+### Resultados de validación aislada (30/12/2026)
+
+- Node 24: 14/14 ensayos de reglas y SOAP ficticio.
+- Deno 2.9.10: análisis de tipos del index.ts y los helpers aprobado; se sustituyó la importación CDN por el paquete npm de la misma versión de Supabase, se corrigió la inferencia del buffer de Web Crypto y se actualizó node-forge de 1.3.1 a 1.6.0.
+- PostgreSQL 17.12 local y desechable: 13/13 comprobaciones, aplicando el SQL revisado y probando dos conexiones reales. La segunda reserva concurrente esperó y falló con SQLSTATE 23505. ERROR retiene la exclusividad; el rol de servicio no borra y los roles anon/authenticated no acceden directamente.
+- Deno y SDK Supabase: 11/11 comprobaciones del handler con respuestas simuladas y sin permiso de red. Incluye firma CMS con certificado/clave de ensayo generados temporalmente en memoria, almacenamiento cifrado y reutilización, además de autorización, rechazo, estados y permisos.
+- npm audit del conjunto fijado: 0 vulnerabilidades reportadas al concluir la prueba. La dependencia antigua de V15 no fue modificada; su eventual actualización es una tarea independiente.
+- No se probaron aún el runtime alojado, la autenticación real WSAA, la respuesta real de ARCA ni la emisión de un nuevo CAE. La prueba local recrea los roles/esquemas mínimos de Supabase, no es un clon del proyecto Pantallas.
+
+Para repetir el conjunto en un equipo Linux x64 con Node 24 y npm:
+
+```sh
+cd facturacion-v18/tests/local
+npm ci --ignore-scripts
+npm audit --omit=dev
+npm run validate
+```
+
+El runner crea y destruye una base PostgreSQL local con datos ficticios en un directorio temporal, comprueba su identidad antes de cualquier SQL y utiliza el puerto de loopback 55438. Si el puerto está ocupado falla; nunca apunta a Pantallas. Conserva dependencias exactas mediante package-lock.json. La prueba Deno utiliza exclusivamente artefactos locales y no dispone de permiso de red. Los resultados se solapan parcialmente: no equivalen a 38 escenarios de homologación fiscal independientes.
 
 ## Lista de aceptación para homologación
 
@@ -82,4 +102,4 @@ Los IDs T-01 a T-12 se usan aquí como correspondencia de trabajo con las priori
 
 ## Reversión y limitaciones
 
-Desactivar el flag inmediatamente; mantener registros, no borrar ni renumerar comprobantes. Revertir únicamente el frontend de pruebas al commit base si es necesario. No borrar la función hasta conciliar las operaciones pendientes. El historial y PDF existentes muestran la primera prueba V15, no la nueva factura; completar en etapa 2 desde los datos persistidos. Esta revisión no ejecutó comandos de despliegue, no alteró Pantallas y no contactó a WSFE para obtener un CAE. La validación real del runtime, el manejo WSAA bajo concurrencia entre funciones existentes, el catálogo y la respuesta exacta de ARCA permanecen pendientes. Se conserva el mecanismo de cache existente; V18 no sobrescribe un ticket válido con un marcador de rechazo.
+Desactivar el flag inmediatamente; mantener registros, no borrar ni renumerar comprobantes. Revertir únicamente el frontend de pruebas al commit base si es necesario. No borrar la función hasta conciliar las operaciones pendientes. El historial y PDF existentes muestran la primera prueba V15, no la nueva factura; completar en etapa 2 desde los datos persistidos. Esta revisión no ejecutó comandos de despliegue, no alteró Pantallas y no contactó a WSFE para obtener un CAE. La validación del runtime alojado en Supabase (el runtime Deno local ya pasó), el manejo WSAA bajo concurrencia entre funciones existentes, el catálogo y la respuesta exacta de ARCA permanecen pendientes. Se conserva el mecanismo de cache existente; V18 no sobrescribe un ticket válido con un marcador de rechazo.
