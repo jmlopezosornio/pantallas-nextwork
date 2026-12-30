@@ -343,7 +343,7 @@ function initPersonal(){
  personalField('fpName','Nombre / Razón social *','text','maxlength="150" autocomplete="off"')+personalSelect('fpCond','Condición IVA *',[['','Seleccionar'],['Responsable Inscripto','Responsable Inscripto'],['Monotributista','Monotributista'],['IVA exento','IVA exento'],['Consumidor final','Consumidor final']])+
  personalSelect('fpDocType','Tipo de documento',[['CUIT','CUIT'],['DNI','DNI'],['Sin identificar','Sin identificar (solo borrador de consumidor final)']])+personalField('fpDoc','Número de documento','text','maxlength="15" inputmode="numeric" autocomplete="off"')+personalField('fpClientAddress','Domicilio del receptor','text','maxlength="200" autocomplete="off"')+
  personalSelect('fpSale','Condición de venta *',[['','Seleccionar'],['Contado','Contado'],['Transferencia','Transferencia bancaria'],['Cuenta corriente','Cuenta corriente'],['Tarjeta','Tarjeta'],['Otra','Otra']])+'</div><div class="fact-items-head"><h3>Comprobante</h3><span class="fact-dirty">Factura C · PES</span></div><div class="fact-grid">'+
- personalField('fpDate','Fecha del comprobante *','date')+personalSelect('fpConcept','Concepto',[['2','Servicios'],['1','Productos'],['3','Productos y servicios']])+personalField('fpFrom','Servicio desde *','date')+personalField('fpTo','Servicio hasta *','date')+personalField('fpDue','Vencimiento de pago *','date')+'</div><div class="fact-items-head"><h3>Detalle</h3><button type="button" class="secondary" id="fpAdd">+ Agregar concepto</button></div><div id="fpRows"></div><div class="fact-total"><span>Importe total estimado (sin IVA discriminado)</span><strong id="fpTotal">$ 0,00</strong></div><div class="fact-actions"><button type="button" class="secondary" id="fpClear">Limpiar</button><button type="button" class="secondary" id="fpValidate">Validar borrador</button><button type="button" class="secondary" id="fpServerValidate">Validar en servidor</button><button type="button" class="secondary" id="fpFiscalCheck">Verificar parámetros ARCA</button><button type="button" class="secondary" id="fpCheckSequence">Consultar numeración de homologación</button><button type="button" class="primary" id="fpPrint">Vista previa / Imprimir PDF</button></div><p id="fpResult" role="status" class="fact-arca-caption">Sin validar. El borrador no es una factura autorizada.</p><div class="fact-notice"><strong>V18 · Autorización en homologación</strong><p>Sin validez fiscal. Solo superadministradores. La emisión está desactivada por defecto.</p><div class="fact-actions"><button type="button" class="secondary" id="fpV18Status">Consultar estado V18</button><button type="button" class="primary" id="fpV18Emit" disabled>Solicitar CAE de homologación</button><button type="button" class="secondary" id="fpV18Recover" disabled>Recuperar operación</button><button type="button" class="secondary" id="fpV18New" disabled>Nueva operación</button></div><p id="fpV18Result" role="status">Consultá el estado para comprobar si se habilitó la prueba.</p></div></details>';
+ personalField('fpDate','Fecha del comprobante *','date')+personalSelect('fpConcept','Concepto',[['2','Servicios'],['1','Productos'],['3','Productos y servicios']])+personalField('fpFrom','Servicio desde *','date')+personalField('fpTo','Servicio hasta *','date')+personalField('fpDue','Vencimiento de pago *','date')+'</div><div class="fact-items-head"><h3>Detalle</h3><button type="button" class="secondary" id="fpAdd">+ Agregar concepto</button></div><div id="fpRows"></div><div class="fact-total"><span>Importe total estimado (sin IVA discriminado)</span><strong id="fpTotal">$ 0,00</strong></div><div class="fact-actions"><button type="button" class="secondary" id="fpClear">Limpiar</button><button type="button" class="secondary" id="fpValidate">Validar borrador</button><button type="button" class="secondary" id="fpServerValidate">Validar en servidor</button><button type="button" class="secondary" id="fpFiscalCheck">Verificar parámetros ARCA</button><button type="button" class="secondary" id="fpCheckSequence">Consultar numeración de homologación</button><button type="button" class="primary" id="fpPrint">Vista previa / Imprimir PDF</button></div><p id="fpResult" role="status" class="fact-arca-caption">Sin validar. El borrador no es una factura autorizada.</p><div class="fact-notice"><strong>V18 · Verificación de conexión en homologación</strong><p>Sin validez fiscal. Solo superadministradores. Esta publicación permite consultar el estado; la emisión y la recuperación permanecen bloqueadas.</p><div class="fact-actions"><button type="button" class="secondary" id="fpV18Status">Consultar estado V18</button><button type="button" class="primary" id="fpV18Emit" disabled>Solicitar CAE de homologación</button><button type="button" class="secondary" id="fpV18Recover" disabled>Recuperar operación</button><button type="button" class="secondary" id="fpV18New" disabled>Nueva operación</button></div><p id="fpV18Result" role="status">Consultá el estado para verificar la nueva conexión con el servidor. No solicita CAE.</p></div></details>';
  const today=personalDate();for(const id of ['fpDate','fpFrom','fpTo','fpDue'])$(id).value=today;
  $('fpAdd').onclick=()=>{if($('fpRows').children.length<30)addPersonalRow();};
  $('fpRows').addEventListener('input',updatePersonalTotal);
@@ -411,6 +411,8 @@ function initPersonal(){
 }
 
 function initVariableHomo(){
+ // Publicación inicial: consultar únicamente, aun si una respuesta inesperada habilitara la emisión.
+ const PUBLICACION_CONTROLADA_V18=true;
  const statusBtn=$('fpV18Status'),emitBtn=$('fpV18Emit'),recoverBtn=$('fpV18Recover'),newBtn=$('fpV18New'),out=$('fpV18Result');
  let storeKey=null,id=null, record=null, enabled=false, checked=false, busy=false;
  async function bindOwner(){
@@ -426,17 +428,25 @@ function initVariableHomo(){
  const unresolved=()=>record&&['PENDIENTE','ERROR'].includes(record.estado);
  const terminal=()=>record&&['APROBADO','RECHAZADO'].includes(record.estado);
  function controls(){
-  statusBtn.disabled=busy;emitBtn.disabled=busy||!checked||!enabled||!!record;
-  recoverBtn.disabled=busy||!checked||!unresolved();newBtn.disabled=busy||!checked||!terminal();
+  statusBtn.disabled=busy;emitBtn.disabled=PUBLICACION_CONTROLADA_V18||busy||!checked||!enabled||!!record;
+  recoverBtn.disabled=PUBLICACION_CONTROLADA_V18||busy||!checked||!unresolved();newBtn.disabled=PUBLICACION_CONTROLADA_V18||busy||!checked||!terminal();
  }
  async function invoke(body){
+  if(PUBLICACION_CONTROLADA_V18&&body.action!=='status')throw Error('Publicación controlada: solo consulta de estado.');
   const {data,error}=await base.db.functions.invoke('facturacion-autorizacion-homo-test',{body});
   if(error){let msg='Operación no confirmada. Consultá estado antes de volver a intentar.';try{const d=await error.context?.json();if(d?.error)msg=d.error;}catch{}throw Error(msg);}
-  if(!data?.ok||data.ambiente!=='homologacion'||data.emisionFiscal!==false)throw Error(data?.error||'Respuesta de homologación no confirmada.');
+  if(!data?.ok||data.ambiente!=='homologacion'||data.emisionFiscal!==false||typeof data.emisionHabilitada!=='boolean'||typeof data.configuracionCompleta!=='boolean')throw Error(data?.error||'Respuesta de homologación no confirmada.');
   return data;
  }
  function show(data){
-  enabled=data.emisionHabilitada===true;checked=true;record=data.registro||null;
+  enabled=!PUBLICACION_CONTROLADA_V18&&data.emisionHabilitada===true;checked=true;record=data.registro||null;
+  if(PUBLICACION_CONTROLADA_V18){
+   const parts=['Conexión V18 confirmada','Ambiente: homologación',data.configuracionCompleta?'Configuración del servidor: completa':'Configuración del servidor: pendiente de completar',data.emisionHabilitada?'Advertencia: el servidor informa emisión habilitada; la interfaz sigue bloqueada':'Emisión bloqueada en el servidor y en esta interfaz'];
+   if(record){keepId(record.id);parts.push('Operación registrada: '+record.estado);}
+   else parts.push('Sin operación V18 registrada');
+   out.textContent=parts.join(' · ')+'. No se solicitó CAE.';
+   return;
+  }
   if(record){
    keepId(record.id);const parts=['Estado: '+record.estado,'Comprobante '+String(record.ptoVta).padStart(5,'0')+'-'+String(record.numero).padStart(8,'0'),'Total: '+pesos(record.total)];
    if(record.estado==='APROBADO'&&record.respuesta?.cae)parts.push('CAE de homologación: '+record.respuesta.cae+' · Vencimiento: '+record.respuesta.vencimiento);
@@ -460,13 +470,13 @@ function initVariableHomo(){
   catch(e){checked=false;enabled=false;out.textContent=String(e.message||'No se confirmó el estado.');}
   finally{busy=false;controls();}
  };
- recoverBtn.onclick=()=>{if(unresolved()&&id)run({action:'recover',requestId:id});};
+ recoverBtn.onclick=()=>{if(!PUBLICACION_CONTROLADA_V18&&unresolved()&&id)run({action:'recover',requestId:id});};
  newBtn.onclick=()=>{
-  if(!terminal()||!checked||busy||!confirm('Iniciar otra operación de homologación. Si la anterior fue aprobada, será un comprobante distinto. ¿Continuar?'))return;
+  if(PUBLICACION_CONTROLADA_V18||!terminal()||!checked||busy||!confirm('Iniciar otra operación de homologación. Si la anterior fue aprobada, será un comprobante distinto. ¿Continuar?'))return;
   keepId(crypto.randomUUID()); record=null;checked=false;controls();run({action:'status',requestId:id});
  };
  emitBtn.onclick=()=>{
-  if(busy||!enabled||!checked||record)return;
+  if(PUBLICACION_CONTROLADA_V18||busy||!enabled||!checked||record)return;
   const d=personalRead();if(d.error){out.textContent=d.error;return;}
   const payload={cuit:d.cuit,iva:d.iva,condition:d.condition,docType:d.docType,doc:d.doc,concept:d.concept,date:d.date,from:d.from,to:d.to,due:d.due,sale:d.sale,rows:d.rows.map(r=>({description:r.description,qty:r.qty,price:r.price})),total:d.total};
   if(!confirm('Solicitar autorización de Factura C por '+pesos(d.total)+' exclusivamente en ARCA HOMOLOGACIÓN. SIN VALIDEZ FISCAL. ¿Continuar?'))return;

@@ -115,3 +115,10 @@ Desactivar el flag inmediatamente; mantener registros, no borrar ni renumerar co
 - El asesor de seguridad notifica RLS sin políticas (INFO): intencional, porque los clientes web no pueden acceder directamente. El acceso de backend fue verificado por permisos.
 - Pruebas locales: 14 de reglas, 11 del flujo simulado, 13 de PostgreSQL local y 4 de publicación controlada; sin vulnerabilidades reportadas en la auditoría de dependencias. No constituyen 42 pruebas fiscales independientes.
 - La llamada de publicación fue aceptada: no hubo bloqueo de OpenAI en esa operación. No se hizo prueba de invocación autenticada en el runtime alojado, ni se publicó el frontend, ni se modificó ninguna configuración secreta. Próxima etapa: probar la consulta de estado desde un usuario autorizado, sin habilitar emisión.
+
+## Interfaz V18 — verificación controlada
+
+- Solo el archivo existente `pruebas-sistema/arcuva/facturacion.js` se incorpora al portal de pruebas; el portal operativo, los reproductores, el resto de scripts y la V15 no cambian.
+- El acceso V18 está en Facturación → Facturación personal → Consultar estado V18. Distingue conexión confirmada, configuración completa o pendiente, registro existente y emisión bloqueada. No envía datos del borrador al consultar estado.
+- Doble bloqueo: `PUBLICACION_CONTROLADA_V18=true` en la interfaz y `PUBLICACION_CONTROLADA=true` en la función. La interfaz solo admite status incluso si el servidor informara habilitación inesperada. No solicita CAE, ni crea identificador nuevo ni permite recuperar en esta publicación.
+- Pruebas nuevas: `node --test pruebas-sistema/arcuva/facturacion-v18/tests/ui-controlled.test.cjs` (10/10, DOM y respuestas simuladas; sin red). Se repitieron asimismo las 42 verificaciones del servicio local y PostgreSQL. La validación en una sesión real requiere un superadministrador activo.
