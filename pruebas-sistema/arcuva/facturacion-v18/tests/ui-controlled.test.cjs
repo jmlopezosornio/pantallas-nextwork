@@ -36,3 +36,17 @@ test('Server permission denial is displayed; no action unlocked',async()=>{const
 test('Pending operation stays blocked, including direct recovery click',async()=>{const f=fixture({replies:[{data:response({registro:{id:'fixture-operation',estado:'PENDIENTE'}})}]});await f.els.fpV18Status.onclick();locked(f);assert.match(f.els.fpV18Result.textContent,/PENDIENTE/);await f.els.fpV18Recover.onclick();assert.equal(f.calls.length,1);});
 test('A duplicate click while checking does not send a second request',async()=>{const f=fixture();await Promise.all([f.els.fpV18Status.onclick(),f.els.fpV18Status.onclick()]);locked(f);assert.equal(f.calls.length,1);});
 test('Saved ID only issues status queries; no new ID or authorization',async()=>{const id='00000000-0000-4000-8000-000000000001';const f=fixture({stored:id});await f.els.fpV18Status.onclick();locked(f);assert.equal(f.calls.length,2);assert.equal(f.calls[1].body.requestId,id);});
+
+
+test('Diagnostic lists exact missing and invalid fields and marks presence as unvalidated',async()=>{
+ const f=fixture({replies:[{data:response({configuracionCompleta:false,diagnostico:{ARCA_AMBIENTE:'AUSENTE',ARCA_HOMO_CUIT:'INVALIDO',ARCA_HOMO_PTO_VTA:'CORRECTO',ARCA_HOMO_CERT_PEM:'PRESENTE_NO_VALIDADO',ARCA_HOMO_PRIVATE_KEY_PEM:'PRESENTE_NO_VALIDADO',ARCA_HOMO_EMISION_VARIABLE_ENABLED:'AUSENTE_DESACTIVADO'}})}]});
+ await f.els.fpV18Status.onclick();locked(f);
+ assert.match(f.els.fpV18Result.textContent,/ARCA_AMBIENTE\): ausente.*ARCA_HOMO_CUIT\): inválido.*ARCA_HOMO_PTO_VTA\): correcto.*ARCA_HOMO_CERT_PEM\): presente \(sin validar\).*ARCA_HOMO_EMISION_VARIABLE_ENABLED\): ausente \(desactivado por defecto\)/);
+});
+test('Unexpected diagnostic values and field names are never rendered',async()=>{
+ const f=fixture({replies:[{data:response({diagnostico:{ARCA_AMBIENTE:'unexpected-fixture-value',ARCA_HOMO_PRIVATE_KEY_PEM:{fake:'fixture-value'},UNKNOWN_FIELD:'unknown-fixture'}})}]});
+ await f.els.fpV18Status.onclick();locked(f);
+ const out=f.els.fpV18Result.textContent;
+ assert.match(out,/ARCA_AMBIENTE\): no informado/);
+ assert.doesNotMatch(out,/unexpected-fixture-value|fixture-value|UNKNOWN_FIELD|unknown-fixture/);
+});

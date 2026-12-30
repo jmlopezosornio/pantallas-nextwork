@@ -112,7 +112,7 @@ Deno.serve(async(req:Request)=>{
   const result=(row:Row|null,extra:Record<string,unknown>={})=>response({ok:true,ambiente:"homologacion",emisionFiscal:false,emisionHabilitada:cfg.enabled,configuracionCompleta:cfg.configured,registro:safeRecord(row),...extra});
   if(body.action==="status"){
    if(id!==undefined&&(typeof id!=="string"||!UUID.test(id)))return fail("Identificador inválido.");
-   return result(id?await readOwned(db,id,uid):await latestOwned(db,uid));
+   return result(id?await readOwned(db,id,uid):await latestOwned(db,uid),{diagnostico:cfg.diagnostico});
   }
   if(PUBLICACION_CONTROLADA)return fail("Publicación controlada: emisión y recuperación desactivadas.",403);
   if(!UUID.test(typeof id==="string"?id:""))return fail("Identificador de operación requerido.");

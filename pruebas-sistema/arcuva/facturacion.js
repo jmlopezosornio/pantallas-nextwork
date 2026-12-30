@@ -444,6 +444,21 @@ function initVariableHomo(){
    const parts=['Conexión V18 confirmada','Ambiente: homologación',data.configuracionCompleta?'Configuración del servidor: completa':'Configuración del servidor: pendiente de completar',data.emisionHabilitada?'Advertencia: el servidor informa emisión habilitada; la interfaz sigue bloqueada':'Emisión bloqueada en el servidor y en esta interfaz'];
    if(record){keepId(record.id);parts.push('Operación registrada: '+record.estado);}
    else parts.push('Sin operación V18 registrada');
+   const labels={
+    ARCA_AMBIENTE:'Ambiente',
+    ARCA_HOMO_CUIT:'CUIT emisor',
+    ARCA_HOMO_PTO_VTA:'Punto de venta',
+    ARCA_HOMO_CERT_PEM:'Certificado',
+    ARCA_HOMO_PRIVATE_KEY_PEM:'Clave privada',
+    ARCA_HOMO_EMISION_VARIABLE_ENABLED:'Interruptor de emisión'
+   };
+   const states={CORRECTO:'correcto',AUSENTE:'ausente',INVALIDO:'inválido',PRESENTE_NO_VALIDADO:'presente (sin validar)',DESACTIVADO:'desactivado',ACTIVADO:'activado (publicación bloqueada)',AUSENTE_DESACTIVADO:'ausente (desactivado por defecto)'};
+   // Render only fixed field names and statuses, never arbitrary response values.
+   const diag=data.diagnostico;
+   if(diag&&typeof diag==='object'){
+    const details=Object.keys(labels).map(k=>labels[k]+' ('+k+'): '+(typeof diag[k]==='string'&&Object.hasOwn(states,diag[k])?states[diag[k]]:'no informado'));
+    parts.push('Diagnóstico: '+details.join(' · '));
+   }else parts.push('Diagnóstico detallado todavía no disponible');
    out.textContent=parts.join(' · ')+'. No se solicitó CAE.';
    return;
   }

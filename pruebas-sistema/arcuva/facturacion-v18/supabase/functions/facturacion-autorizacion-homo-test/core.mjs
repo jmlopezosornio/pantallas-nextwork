@@ -25,9 +25,21 @@ function compact(v){return v.replaceAll('-','');}
 function isDate8(s){return /^\d{8}$/.test(s)&&dateISO(s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6));}
 export function configFrom(get){
  const emitter=get('ARCA_HOMO_CUIT')??'', pto=get('ARCA_HOMO_PTO_VTA')??'';
- const configured=get('ARCA_AMBIENTE')==='homologacion'&& /^\d{11}$/.test(emitter)&&validCuit(emitter)===emitter&&/^\d{1,5}$/.test(pto)&&Number(pto)>0
-  && Boolean(get('ARCA_HOMO_CERT_PEM'))&&Boolean(get('ARCA_HOMO_PRIVATE_KEY_PEM'));
- return {configured,enabled:configured&&get('ARCA_HOMO_EMISION_VARIABLE_ENABLED')==='true',emitter,ptoVta:Number(pto),cbteTipo:11};
+ const ambiente=get('ARCA_AMBIENTE'),cert=get('ARCA_HOMO_CERT_PEM'),key=get('ARCA_HOMO_PRIVATE_KEY_PEM'),flag=get('ARCA_HOMO_EMISION_VARIABLE_ENABLED');
+ const present=v=>typeof v==='string'&&v.trim().length>0;
+ const check=(v,valid)=>!present(v)?'AUSENTE':valid?'CORRECTO':'INVALIDO';
+ // Closed vocabulary only. Never place environment values or secret lengths in this object.
+ const diagnostico={
+  ARCA_AMBIENTE:check(ambiente,ambiente==='homologacion'),
+  ARCA_HOMO_CUIT:check(emitter,/^\d{11}$/.test(emitter)&&validCuit(emitter)===emitter),
+  ARCA_HOMO_PTO_VTA:check(pto,/^\d{1,5}$/.test(pto)&&Number(pto)>0),
+  ARCA_HOMO_CERT_PEM:present(cert)?'PRESENTE_NO_VALIDADO':'AUSENTE',
+  ARCA_HOMO_PRIVATE_KEY_PEM:present(key)?'PRESENTE_NO_VALIDADO':'AUSENTE',
+  ARCA_HOMO_EMISION_VARIABLE_ENABLED:!present(flag)?'AUSENTE_DESACTIVADO':flag==='false'?'DESACTIVADO':flag==='true'?'ACTIVADO':'INVALIDO',
+ };
+ const configured=diagnostico.ARCA_AMBIENTE==='CORRECTO'&&diagnostico.ARCA_HOMO_CUIT==='CORRECTO'&&diagnostico.ARCA_HOMO_PTO_VTA==='CORRECTO'
+  &&diagnostico.ARCA_HOMO_CERT_PEM==='PRESENTE_NO_VALIDADO'&&diagnostico.ARCA_HOMO_PRIVATE_KEY_PEM==='PRESENTE_NO_VALIDADO';
+ return {configured,enabled:configured&&flag==='true',emitter,ptoVta:Number(pto),cbteTipo:11,diagnostico};
 }
 function textField(x,max){if(typeof x!=='string'||!x.trim()||x.trim().length>max)error('Texto requerido o fuera de rango.');return x.trim();}
 export function scaledNumber(n,scale,max){

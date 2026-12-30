@@ -96,3 +96,19 @@ test('Importes remotamente recuperados y fecha de CAE se verifican',()=>{
  assert.equal(parseConsult(consultA,draft,config,2).estado,'APROBADO');
  assert.equal(parseConsult(consultA.replace('20270109','20270230'),draft,config,2).estado,'ERROR');
 });
+
+
+test('Diagnostic only reports closed statuses, never input values',()=>{
+ const env={ARCA_AMBIENTE:'homologacion',ARCA_HOMO_CUIT:emitter,ARCA_HOMO_PTO_VTA:'1',ARCA_HOMO_CERT_PEM:'fixture-cert-for-test',ARCA_HOMO_PRIVATE_KEY_PEM:'fixture-key-for-test',ARCA_HOMO_EMISION_VARIABLE_ENABLED:'false'};
+ const complete=configFrom(k=>env[k]);
+ assert.equal(complete.configured,true);
+ assert.deepEqual(complete.diagnostico,{ARCA_AMBIENTE:'CORRECTO',ARCA_HOMO_CUIT:'CORRECTO',ARCA_HOMO_PTO_VTA:'CORRECTO',ARCA_HOMO_CERT_PEM:'PRESENTE_NO_VALIDADO',ARCA_HOMO_PRIVATE_KEY_PEM:'PRESENTE_NO_VALIDADO',ARCA_HOMO_EMISION_VARIABLE_ENABLED:'DESACTIVADO'});
+ const diag=JSON.stringify(complete.diagnostico);
+ for(const v of Object.values(env))assert.equal(diag.includes(v),false);
+ delete env.ARCA_AMBIENTE;env.ARCA_HOMO_CUIT='invalid-fixture';env.ARCA_HOMO_PTO_VTA='0';env.ARCA_HOMO_CERT_PEM=' ';delete env.ARCA_HOMO_PRIVATE_KEY_PEM;delete env.ARCA_HOMO_EMISION_VARIABLE_ENABLED;
+ const missing=configFrom(k=>env[k]);
+ assert.equal(missing.configured,false);assert.equal(missing.enabled,false);
+ assert.deepEqual(missing.diagnostico,{ARCA_AMBIENTE:'AUSENTE',ARCA_HOMO_CUIT:'INVALIDO',ARCA_HOMO_PTO_VTA:'INVALIDO',ARCA_HOMO_CERT_PEM:'AUSENTE',ARCA_HOMO_PRIVATE_KEY_PEM:'AUSENTE',ARCA_HOMO_EMISION_VARIABLE_ENABLED:'AUSENTE_DESACTIVADO'});
+ env.ARCA_HOMO_EMISION_VARIABLE_ENABLED='unexpected';
+ assert.equal(configFrom(k=>env[k]).diagnostico.ARCA_HOMO_EMISION_VARIABLE_ENABLED,'INVALIDO');
+});

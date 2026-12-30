@@ -100,6 +100,18 @@ assert.equal((await req({action:'status'},'common')).status,403);
 assert.equal((await req({action:'status'},'inactive')).status,403);
 assert.equal((await req({action:'status'},'admin','https://untrusted.invalid')).status,403);ok('Real Supabase SDK auth path + membership and origin guards work against mock responses');
 if(Deno.args.includes('--publicacion-controlada')){
+ const beforeEnv=new Map(['ARCA_AMBIENTE','ARCA_HOMO_CUIT','ARCA_HOMO_PTO_VTA','ARCA_HOMO_CERT_PEM','ARCA_HOMO_PRIVATE_KEY_PEM'].map(k=>[k,Deno.env.get(k)]));
+ const diag=r0.body.diagnostico;
+ assert.deepEqual(Object.keys(diag).sort(),[...beforeEnv.keys(),'ARCA_HOMO_EMISION_VARIABLE_ENABLED'].sort());
+ for(const v of beforeEnv.values())assert.equal(JSON.stringify(diag).includes(v),false);
+ Deno.env.delete('ARCA_AMBIENTE');Deno.env.set('ARCA_HOMO_PTO_VTA','0');
+ const incomplete=await req({action:'status'});
+ assert.equal(incomplete.status,200);assert.equal(incomplete.body.configuracionCompleta,false);
+ assert.equal(incomplete.body.diagnostico.ARCA_AMBIENTE,'AUSENTE');assert.equal(incomplete.body.diagnostico.ARCA_HOMO_PTO_VTA,'INVALIDO');
+ for(const [k,v] of beforeEnv)Deno.env.set(k,v);
+ const denied=await req({action:'status'},'common');assert.equal(denied.status,403);assert.equal(Object.hasOwn(denied.body,'diagnostico'),false);
+ assert.equal(soapCalls.length,0);assert.equal(wsaaCalls,0);
+ ok('Authenticated diagnostics return only fixed statuses; no secret values, no ARCA requests');
  Deno.env.set('ARCA_HOMO_EMISION_VARIABLE_ENABLED','true');
  const locked=await req({action:'status'});
  assert.equal(locked.status,200);assert.equal(locked.body.emisionHabilitada,false);

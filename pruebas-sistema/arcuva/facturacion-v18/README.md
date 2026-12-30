@@ -122,3 +122,10 @@ Desactivar el flag inmediatamente; mantener registros, no borrar ni renumerar co
 - El acceso V18 está en Facturación → Facturación personal → Consultar estado V18. Distingue conexión confirmada, configuración completa o pendiente, registro existente y emisión bloqueada. No envía datos del borrador al consultar estado.
 - Doble bloqueo: `PUBLICACION_CONTROLADA_V18=true` en la interfaz y `PUBLICACION_CONTROLADA=true` en la función. La interfaz solo admite status incluso si el servidor informara habilitación inesperada. No solicita CAE, ni crea identificador nuevo ni permite recuperar en esta publicación.
 - Pruebas nuevas: `node --test pruebas-sistema/arcuva/facturacion-v18/tests/ui-controlled.test.cjs` (10/10, DOM y respuestas simuladas; sin red). Se repitieron asimismo las 42 verificaciones del servicio local y PostgreSQL. La validación en una sesión real requiere un superadministrador activo.
+
+## Diagnóstico de configuración (V18, publicación controlada)
+
+- Se modifica exclusivamente la función existente `facturacion-autorizacion-homo-test` (archivos `core.mjs`, `index.ts`; `wsaa.ts` permanece intacto), y el archivo de interfaz de pruebas `pruebas-sistema/arcuva/facturacion.js`. No se cambia V15, SQL, secretos ni otras funciones.
+- La acción autenticada `status`, solo para superadministradores activos, agrega `diagnostico` con seis nombres fijos y estados de vocabulario cerrado: correcto, ausente, inválido, presente sin validar, activado, desactivado o ausente y desactivado por defecto. No devuelve valores de entorno, extensiones ni material confidencial. La presencia no verifica validez del certificado ni comunicación WSAA/WSFE.
+- La interfaz solo imprime etiquetas y estados predefinidos. Una versión previa sin este campo sigue siendo compatible. Continúan ambos bloqueos de publicación controlada.
+- Validación local: 15 reglas, 11 llamadas simuladas de runtime, 5 controles de publicación, 13 de PostgreSQL y 12 de interfaz; auditoría de dependencias sin vulnerabilidades reportadas. Los contadores se solapan parcialmente, no son pruebas fiscales independientes.
