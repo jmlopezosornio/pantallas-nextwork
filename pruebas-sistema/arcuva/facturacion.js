@@ -336,7 +336,7 @@ function personalField(id,label,type='text',extra=''){return '<label class="fact
 function personalSelect(id,label,opts){return '<label class="fact-field"><span>'+label+'</span><select id="'+id+'">'+opts.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join('')+'</select></label>';}
 function initPersonal(){
  const host=$('factPersonalRoot');
- host.innerHTML='<details class="fact-card" style="margin-bottom:20px"><summary style="font-weight:800;color:#18365c;cursor:pointer">Facturación personal · Preparar factura C (V19)</summary><p class="fact-arca-caption">Separada de Arcuva. Borrador temporal. La validación de servidor envía únicamente los identificadores fiscales, fechas e importes necesarios; no guarda el borrador ni solicita CAE. La operación V18 es independiente y exige confirmación expresa. Usá datos ficticios para las primeras pruebas.</p><div class="fact-notice">La factura C corresponde a monotributistas o sujetos exentos de IVA. Confirmá tu condición fiscal antes de continuar. Los datos todavía no se contrastan con ARCA.</div><div class="fact-items-head"><h3>Datos del emisor</h3></div><div class="fact-grid">'+
+ host.innerHTML='<details class="fact-card" style="margin-bottom:20px"><summary style="font-weight:800;color:#18365c;cursor:pointer">Facturación personal · Preparar factura C (V19)</summary><p class="fact-arca-caption">Separada de Arcuva. Borrador temporal. La validación de servidor envía únicamente los identificadores fiscales, fechas e importes necesarios; no guarda el borrador ni solicita CAE. La operación V18 es independiente y exige confirmación expresa. Usá datos ficticios para las primeras pruebas.</p><div class="fact-notice">La factura C corresponde a monotributistas o sujetos exentos de IVA. Confirmá tu condición fiscal antes de continuar. Los datos todavía no se contrastan con ARCA.</div><div class="fact-items-head"><h3>Datos del emisor</h3><button type="button" class="secondary" id="fpIssuerLoad">Recargar datos fiscales</button></div><p id="fpIssuerStatus" role="status" class="fact-arca-caption">Cargando datos fiscales del emisor…</p><div class="fact-grid">'+
  personalField('fpIssuer','Nombre y apellido / Razón social *','text','maxlength="150" autocomplete="off"')+personalField('fpCuit','CUIT del emisor *','text','maxlength="15" inputmode="numeric" autocomplete="off"')+
  personalSelect('fpIva','Condición IVA del emisor *',[['','Seleccionar'],['Monotributista','Monotributista'],['IVA exento','IVA exento']])+personalField('fpAddress','Domicilio fiscal *','text','maxlength="200" autocomplete="off"')+
  personalField('fpIibb','Ingresos Brutos / condición','text','maxlength="80"')+personalField('fpStart','Inicio de actividades','date')+'</div><div class="fact-items-head"><h3>Datos del receptor</h3></div><div class="fact-grid">'+
@@ -409,8 +409,33 @@ function initPersonal(){
  // V18: explicit confirmation, opaque operation identifier, no automatic resend.
  initVariableHomo();
  initProductionCheck();
+ initPersonalIssuer();
 }
 
+
+
+function initPersonalIssuer(){
+ const status=$('fpIssuerStatus'),btn=$('fpIssuerLoad');
+ const name=$('fpIssuer'),cuit=$('fpCuit'),iva=$('fpIva'),dom=$('fpAddress'),iibb=$('fpIibb'),start=$('fpStart');
+ if(!status||!btn||!name||!cuit||!iva||!dom||!iibb||!start)return;
+ let busy=false;
+ async function load(){
+  if(busy)return;busy=true;btn.disabled=true;status.textContent='Cargando datos fiscales del emisor…';
+  try{
+   const {data,error}=await base.db.functions.invoke('facturacion-conexion-prod',{body:{action:'issuer-profile'}});
+   const p=data?.emisor;
+   if(error||!data?.ok||data.version!=='V20'||data.ambiente!=='produccion'||data.soloLectura!==true||!p||typeof p.nombre!=='string'||!p.nombre||typeof p.domicilio!=='string'||!p.domicilio||typeof p.cuit!=='string'||!/^\d{11}$/.test(p.cuit)||!cuitValid(p.cuit)||p.condicion!=='Monotributista')throw Error('No se pudo comprobar el perfil fiscal.');
+   if(!status.isConnected)return;
+   name.value=p.nombre;cuit.value=p.cuit;iva.value=p.condicion;dom.value=p.domicilio;
+   name.readOnly=cuit.readOnly=dom.readOnly=true;iva.disabled=true;
+   if(typeof p.iibb==='string'&&p.iibb&&!iibb.value)iibb.value=p.iibb;
+   if(typeof p.inicio==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(p.inicio)&&!start.value)start.value=p.inicio;
+   status.textContent='Datos fiscales cargados automáticamente desde la configuración del servidor. '+(!p.iibb||!p.inicio?'Ingresos Brutos e inicio de actividades: pendientes de completar en el perfil si corresponden.':'');
+  }catch(e){if(status.isConnected)status.textContent='No se pudo recuperar el perfil fiscal. Usá Recargar datos fiscales; no se modificó el borrador.';}
+  finally{busy=false;btn.disabled=false;}
+ }
+ btn.onclick=load;load();
+}
 
 function initProductionCheck(){
  const homoOut=$('fpV18Result'),panel=homoOut?.closest('.fact-notice');
