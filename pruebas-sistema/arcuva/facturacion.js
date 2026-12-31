@@ -26,6 +26,34 @@ function optionList(ids=null){
 }
 function selectedCampaigns(){const ids=new Set(selectedCampaignIds());return campaigns.filter(c=>ids.has(c.id));}
 
+
+ // V22 etapa 1: presentación únicamente. Se preservan nodos, IDs y eventos fiscales.
+function v22Fold(label,nodes,open=false){
+ const list=nodes.filter(Boolean);if(!list.length)return;
+ const d=document.createElement('details');d.className='fact-card';d.style.marginBottom='12px';d.open=open;
+ const summary=document.createElement('summary');summary.textContent=label;summary.style.cssText='cursor:pointer;font-weight:700;color:#18365c;padding:8px 0';
+ list[0].before(d);d.append(summary);list.forEach(n=>d.append(n));return d;
+}
+function v22Personal(){
+ const host=$('factPersonalRoot'),panel=host?.querySelector('details');if(!panel)return;
+ panel.open=true;panel.querySelector('summary').textContent='Nueva factura C · Emisor personal';
+ const issuer=$('fpIssuerLoad')?.closest('.fact-items-head');
+ if(issuer)v22Fold('Datos fiscales del emisor',[issuer,$('fpIssuerStatus'),$('fpIssuer')?.closest('.fact-grid')]);
+ const tech=['fpValidate','fpServerValidate','fpFiscalCheck','fpCheckSequence'].map($);
+ v22Fold('Validaciones técnicas del borrador',tech);
+ v22Fold('Herramientas ARCA · Homologación y conexión',[ $('fpV18Result')?.closest('.fact-notice'),$('fpV20Result')?.closest('.fact-notice') ]);
+ const title=$('fpV21Result')?.closest('.fact-notice')?.querySelector('strong');if(title)title.textContent='Emisión fiscal · Factura C';
+ const preview=$('fpPrint');if(preview)preview.textContent='Vista previa / PDF';
+}
+function v22Layout(){
+ const head=root.querySelector('.fact-head');if(head){head.querySelector('p').textContent='Facturación personal y borradores comerciales separados.';head.querySelector('.fact-status').textContent='V22 · PRUEBAS';}
+ const notice=root.querySelector(':scope > .fact-notice');
+ const homo=root.querySelector(':scope > .fact-arca-status');
+ const history=$('factExpHistory')?.closest('.fact-history');
+ const technical=v22Fold('Configuración técnica · Homologación',[notice,homo,history]);if(technical)root.append(technical);
+ v22Fold('Borradores comerciales de Arcuva',[root.querySelector(':scope > .fact-layout'),$('factHistory')?.closest('.fact-history')]);
+}
+
 function init(){
  root.innerHTML='<div class="fact-head"><div><span class="kicker">Administración comercial</span><h2>Facturación</h2><p>Borradores de facturación vinculados a clientes y campañas de Arcuva.</p></div><span class="fact-status">PRUEBAS · HOMOLOGACIÓN · V19</span></div>'+
  '<div class="fact-notice"><strong>Modo borrador.</strong> No genera una factura válida, número fiscal ni CAE. Los borradores no se envían a ARCA. La emisión experimental es exclusivamente de homologación. Los importes son estimativos; el tratamiento tributario definitivo debe validarse antes de emitir.</div>'+
@@ -65,6 +93,7 @@ function init(){
  ['factWSFEStatus','factWSFETypes','factWSFEPoints'].forEach((id,i)=>$(id).addEventListener('click',()=>queryWSFE(['wsfe-dummy','wsfe-types','wsfe-points'][i],id)));
  reset();
  initPersonal();
+ v22Layout();
  ready=true;
  rememberSaved();
 }
@@ -411,6 +440,7 @@ function initPersonal(){
  initProductionCheck();
  initPersonalIssuer();
  initProductionIssue();
+ v22Personal();
 }
 
 
