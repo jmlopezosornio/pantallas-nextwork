@@ -408,6 +408,36 @@ function initPersonal(){
  addPersonalRow();
  // V18: explicit confirmation, opaque operation identifier, no automatic resend.
  initVariableHomo();
+ initProductionCheck();
+}
+
+
+function initProductionCheck(){
+ const homoOut=$('fpV18Result'),panel=homoOut?.closest('.fact-notice');
+ if(!panel)return;
+ panel.insertAdjacentHTML('afterend','<div class="fact-notice" style="border:1px solid #b9cadf;background:#f1f6fc;margin-top:14px"><strong>V20 · ARCA producción · Verificación de conexión</strong><p>Solo superadministradores. Consulta real del punto de venta 00002 y numeración de Factura C. No solicita CAE ni reserva comprobantes; la emisión permanece desactivada.</p><div class="fact-actions"><button type="button" class="secondary" id="fpV20Status">Consultar configuración V20</button><button type="button" class="primary" id="fpV20Check">Verificar conexión con ARCA</button></div><p id="fpV20Result" role="status" class="fact-arca-caption">Sin verificar. No se emitieron comprobantes desde esta función.</p></div>');
+ const status=$('fpV20Status'),check=$('fpV20Check'),out=$('fpV20Result');
+ async function run(action){
+  status.disabled=check.disabled=true;
+  out.textContent=action==='status'?'Consultando configuración…':'Comprobando conexión real con ARCA, sin solicitar CAE…';
+  try{
+   const {data,error}=await base.db.functions.invoke('facturacion-conexion-prod',{body:{action}});
+   if(error){let msg='No se pudo confirmar la consulta de producción.';try{const d=await error.context?.json();if(d?.error)msg=d.error+(d.codigoWSAA?' · Código WSAA: '+d.codigoWSAA:'');}catch{}throw Error(msg);}
+   if(!data?.ok||data.version!=='V20'||data.ambiente!=='produccion'||data.soloLectura!==true||data.emisionHabilitada!==false||data.emisionSolicitada!==false)throw Error('Respuesta V20 no confirmada.');
+   const diag=data.diagnostico||{},labels={ambiente:'Ambiente',cuit:'CUIT emisor',puntoVenta:'Punto de venta',certificado:'Certificado',clave:'Clave privada',interruptor:'Interruptor de emisión desactivado'};
+   const parts=['Conexión V20 confirmada','Ambiente: producción','Configuración: '+(data.configuracionCompleta?'completa':'pendiente')];
+   for(const k of Object.keys(labels))if(['CORRECTO','PRESENTE','AUSENTE','INVALIDO'].includes(diag[k]))parts.push(labels[k]+': '+diag[k].toLowerCase());
+   if(action==='check'){
+    if(data.wsaa!==true||data.puntoHabilitado!==true||data.ptoVta!==2||data.tipo!==11||!Number.isSafeInteger(data.ultimo)||data.ultimo<0||data.ultimo>99999999)throw Error('ARCA no confirmó autenticación y numeración.');
+    parts.push('WSAA: autenticación correcta','Punto 00002: habilitado para CAE',data.ultimo===0?'Sin Facturas C autorizadas en este punto de venta':'Última Factura C: 00002-'+String(data.ultimo).padStart(8,'0'));
+    if(data.ultimo<99999999&&data.proximo===data.ultimo+1)parts.push('Próximo número orientativo: 00002-'+String(data.proximo).padStart(8,'0'));
+   }
+   parts.push('Solo lectura. Emisión desactivada. No se solicitó CAE.');
+   out.textContent=parts.join(' · ');
+  }catch(e){out.textContent='Verificación V20 no completada: '+(e.message||'Error de conexión')+' · No se solicitó CAE.';}
+  finally{status.disabled=check.disabled=false;}
+ }
+ status.onclick=()=>run('status');check.onclick=()=>run('check');
 }
 
 function initVariableHomo(){
