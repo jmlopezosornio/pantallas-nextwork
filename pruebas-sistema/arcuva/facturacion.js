@@ -410,9 +410,120 @@ function initPersonal(){
  initVariableHomo();
  initProductionCheck();
  initPersonalIssuer();
+ initProductionIssue();
 }
 
 
+
+
+function initProductionIssue(){
+ const panel=$('fpV20Result')?.closest('.fact-notice');if(!panel)return;
+ panel.insertAdjacentHTML('afterend','<div class="fact-notice" style="border:1px solid #a2b9cf;background:#eaf3fb;margin-top:14px"><strong>V21 · Emisión fiscal de Factura C · Producción</strong><p>Solo emisor personal, punto 00002. Comprobá el borrador antes de emitir. Una factura aprobada tiene validez fiscal. No reenvíes una operación incierta.</p><div class="fact-actions"><button type="button" class="secondary" id="fpV21Status">Consultar estado V21</button><button type="button" class="secondary" id="fpV21Check" disabled>Comprobar borrador para emitir</button><button type="button" class="primary" id="fpV21Emit" disabled>Emitir factura real</button><button type="button" class="secondary" id="fpV21Recover" disabled>Recuperar operación</button><button type="button" class="secondary" id="fpV21Print" disabled>Factura autorizada / PDF</button><button type="button" class="secondary" id="fpV21New" disabled>Nueva factura</button></div><p id="fpV21Result" role="status" class="fact-arca-caption">Consultá el estado. No se emitirá ninguna factura automáticamente.</p></div>');
+ const status=$('fpV21Status'),verify=$('fpV21Check'),emit=$('fpV21Emit'),recover=$('fpV21Recover'),print=$('fpV21Print'),fresh=$('fpV21New'),out=$('fpV21Result');
+ let id=null,key=null,record=null,checked=false,enabled=false,busy=false,uncertain=false,preflight=null;
+ const pending=()=>record&&['PENDIENTE','ERROR'].includes(record.estado);
+ const terminal=()=>record&&['APROBADO','RECHAZADO'].includes(record.estado);
+ const isId=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
+ const remember=v=>{id=v;try{if(key){if(v)localStorage.setItem(key,v);else localStorage.removeItem(key);}}catch{}};
+ async function owner(){
+  const {data,error}=await base.db.auth.getUser();if(error||!data?.user?.id)throw Error('Sesión requerida.');
+  const k='nextwork.produccion.v21.operacion.'+data.user.id;
+  if(key===k)return;key=k;id=null;record=null;checked=false;enabled=false;preflight=null;uncertain=false;
+  try{const old=localStorage.getItem(k);if(isId(old))id=old;}catch{}
+ }
+ function controls(){
+  status.disabled=busy;verify.disabled=busy||!checked||!!record||uncertain;emit.disabled=busy||!checked||!enabled||!preflight||!!record||uncertain;
+  recover.disabled=busy||!pending();print.disabled=busy||record?.estado!=='APROBADO';fresh.disabled=busy||!terminal();
+ }
+ function draftPayload(){
+  const d=personalRead();if(d.error)throw Error(d.error);
+  return {cuit:d.cuit,iva:d.iva,name:d.name,clientAddress:d.clientAddress,condition:d.condition,docType:d.docType,doc:d.doc,date:d.date,concept:d.concept,from:d.from,to:d.to,due:d.due,sale:d.sale,rows:d.rows.map(r=>({description:r.description,qty:r.qty,price:r.price})),total:d.total};
+ }
+ async function invoke(body){
+  const {data,error}=await base.db.functions.invoke('facturacion-autorizacion-prod',{body});
+  if(error){let message='La operación no pudo confirmarse. Consultá estado; no reenvíes.';try{const j=await error.context?.json();if(j?.error)message=j.error;}catch{}throw Error(message);}
+  if(!data?.ok||data.version!=='V21'||data.ambiente!=='produccion'||typeof data.configuracionCompleta!=='boolean'||typeof data.emisionHabilitada!=='boolean')throw Error('Respuesta de producción no confirmada.');
+  return data;
+ }
+ function show(data){
+  checked=data.configuracionCompleta;enabled=data.emisionHabilitada===true&&checked;record=data.registro||null;
+  if(record){if(!isId(record.id)||record.ptoVta!==2||record.tipo!==11||!Number.isSafeInteger(record.numero)||!['PENDIENTE','ERROR','APROBADO','RECHAZADO'].includes(record.estado))throw Error('Registro fiscal no confirmado.');remember(record.id);preflight=null;}
+  const parts=['V21: '+(checked?'configuración completa':'configuración pendiente'),enabled?'Emisión real habilitada mediante confirmación':'Emisión desactivada en el servidor'];
+  if(record){
+   parts.push('Estado: '+record.estado,'Comprobante 00002-'+String(record.numero).padStart(8,'0'));
+   if(Number.isSafeInteger(record.datos?.totalCents))parts.push('Total: '+pesos(record.datos.totalCents/100));
+   if(record.estado==='APROBADO'){
+    const r=record.respuesta;if(!/^\d{14}$/.test(r?.cae||'')||!/^\d{8}$/.test(r?.vencimiento||''))throw Error('Resultado autorizado incompleto; consultá estado.');
+    parts.push('CAE de producción: '+r.cae,'Vencimiento: '+r.vencimiento,'Factura autorizada');
+   }
+   if(pending())parts.push('Operación sin resolver. No reenviar. Usá Recuperar operación.');
+   if(record.estado==='RECHAZADO')parts.push('Rechazo definitivo. Corregí los datos antes de una nueva operación.');
+   for(const x of [...(record.respuesta?.errores||[]),...(record.respuesta?.observaciones||[])].slice(0,10))if(x?.codigo)parts.push(String(x.codigo)+' '+String(x.mensaje||''));
+   if(data.consulta?.motivo)parts.push('Recuperación: '+data.consulta.motivo);
+  }else parts.push('Sin operación registrada para este identificador.');
+  out.textContent=parts.join(' · ');
+ }
+ async function run(action,payload=null){
+  if(busy)return;busy=true;controls();
+  try{
+   await owner();
+   if(action==='status'){preflight=null;show(await invoke({action,...(id?{requestId:id}:{})}));uncertain=false;}
+   if(action==='preflight'){
+    if(record||uncertain)throw Error('Consultá o recuperá la operación actual.');
+    await loadLocalQR();if(typeof window.qrcode!=='function')throw Error('No se confirmó el generador QR.');
+    if(!id)remember(crypto.randomUUID());
+    preflight=null;
+    const data=await invoke({action,requestId:id,borrador:payload});show(data);
+    if(record)return;
+    const p=data.preflight;
+    if(!p?.ok||p.ptoVta!==2||!Number.isSafeInteger(p.numero)||p.numero<1||p.numero>99999999||p.totalCents!==Math.round(payload.total*100)||typeof p.huella!=='string'||!/^\w{64}$/.test(p.huella)||p.emisionSolicitada!==false||p.reservaCreada!==false)throw Error('Comprobación de borrador incompleta.');
+    preflight={...p,snapshot:JSON.stringify(payload)};
+    out.textContent='Borrador listo para emisión fiscal · 00002-'+String(p.numero).padStart(8,'0')+' · Total: '+pesos(p.totalCents/100)+' · '+(enabled?'Emisión disponible con confirmación expresa.':'Emisión desactivada. No se solicitó CAE ni se reservó el número.');
+   }
+   if(action==='emit'){
+    if(!checked||!enabled||!preflight||record||uncertain||preflight.snapshot!==JSON.stringify(payload))throw Error('Comprobá nuevamente el mismo borrador.');
+    const p=preflight;preflight=null;uncertain=true;out.textContent='Reservando y solicitando autorización fiscal. No cierres la página ni reenvíes.';
+    const data=await invoke({action,requestId:id,borrador:payload,huella:p.huella,numeroEsperado:p.numero,confirmacion:'EMITIR-FACTURA-C-PRODUCCION'});
+    show(data);uncertain=!record;
+   }
+   if(action==='recover'){
+    if(!pending())throw Error('No hay una operación sin resolver.');
+    show(await invoke({action,requestId:id}));uncertain=false;
+   }
+  }catch(e){preflight=null;out.textContent='V21: '+(e.message||'No se confirmó la operación.');}
+  finally{busy=false;controls();}
+ }
+ status.onclick=()=>run('status');
+ verify.onclick=()=>{try{run('preflight',draftPayload());}catch(e){out.textContent=e.message;}};
+ emit.onclick=()=>{
+  try{const d=draftPayload();if(!preflight||preflight.snapshot!==JSON.stringify(d)){preflight=null;controls();throw Error('El borrador cambió. Volvé a comprobarlo.');}
+   if(!confirm('ATENCIÓN: vas a emitir una FACTURA C REAL con validez fiscal.\nComprobante: 00002-'+String(preflight.numero).padStart(8,'0')+'\nCliente: '+d.name+'\nTotal: '+pesos(d.total)+'\nConfirmá que los datos son correctos y que esta operación no fue facturada por otro medio. ¿Emitir ahora?'))return;
+   run('emit',d);
+  }catch(e){out.textContent=e.message;}
+ };
+ recover.onclick=()=>run('recover');print.onclick=()=>printFiscalV21(record,out);
+ fresh.onclick=()=>{if(!terminal()||!confirm('¿Iniciar una nueva factura? El comprobante anterior queda guardado.'))return;record=null;preflight=null;uncertain=false;remember(null);out.textContent='Nueva operación. Cargá otro borrador y comprobalo; no se ha reservado número.';controls();};
+ const host=panel.closest('details');if(host){host.addEventListener('input',()=>{if(preflight){preflight=null;controls();out.textContent='El borrador cambió. Comprobalo nuevamente.';}});host.addEventListener('change',()=>{if(preflight){preflight=null;controls();out.textContent='El borrador cambió. Comprobalo nuevamente.';}});}
+ controls();run('status');
+}
+async function printFiscalV21(record,out){
+ if(record?.estado!=='APROBADO'||record.ptoVta!==2||record.tipo!==11||!/^\d{14}$/.test(record.respuesta?.cae||'')||!/^\d{8}$/.test(record.respuesta?.vencimiento||'')){out.textContent='No hay un comprobante aprobado y completo para imprimir.';return;}
+ const d=record.datos,r=record.respuesta,n=String(record.numero).padStart(8,'0'),date=String(d.date).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
+ const target=window.open('','_blank');
+ try{
+  await loadLocalQR();
+  const qrData={ver:1,fecha:date,cuit:Number(d.issuer.cuit),ptoVta:2,tipoCmp:11,nroCmp:record.numero,importe:d.totalCents/100,moneda:'PES',ctz:1,tipoDocRec:d.docType,nroDocRec:Number(d.docNumber),tipoCodAut:'E',codAut:Number(r.cae)};
+  const code=window.qrcode(0,'M');code.addData('https://www.arca.gob.ar/fe/qr/?p='+encodeURIComponent(btoa(JSON.stringify(qrData))));code.make();const qr=code.createDataURL(4,16);
+  const dt=x=>esc(String(x||'').replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3').split('-').reverse().join('/'));
+  const field=(k,v)=>'<div><b>'+esc(k)+': </b>'+esc(String(v??''))+'</div>';
+  const itemRows=d.items.map(a=>'<tr><td>'+esc(a.description)+'</td><td>'+esc(String(a.qtyMilli/1000))+'</td><td>'+esc(pesos(a.priceCents/100))+'</td><td>'+esc(pesos(a.lineCents/100))+'</td></tr>').join('');
+  const title='Factura-C-00002-'+n;
+  const html='<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>@page{size:A4;margin:12mm}*{box-sizing:border-box}body{margin:0;background:#eef2f7;color:#111;font:12px Arial,sans-serif}.toolbar{max-width:210mm;margin:12px auto;padding:8px}button{background:#163859;color:white;padding:12px 18px;border:0;border-radius:5px;cursor:pointer}.sheet{max-width:210mm;min-height:297mm;margin:0 auto;background:white;padding:12mm;display:flex;flex-direction:column;line-height:1.5}.top{text-align:center;font-size:13px;letter-spacing:.08em;border-bottom:1px solid #555;padding-bottom:5px}.head{display:grid;grid-template-columns:1fr 64px 1fr;gap:14px;border-bottom:1px solid #333;padding:12px 0;overflow-wrap:anywhere}.letter{text-align:center;border:1px solid #222;align-self:start}.letter strong{font-size:35px;display:block}.letter small{border-top:1px solid #222;display:block}h1{margin:0;font-size:23px}h2{font-size:13px;margin:0 0 9px}.block{border:1px solid #777;margin-top:14px;padding:10px;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px}table{border-collapse:collapse;width:100%;margin-top:12px;table-layout:fixed}th,td{border-bottom:1px solid #bbb;padding:8px;text-align:right;overflow-wrap:anywhere}th{background:#eee}th:first-child,td:first-child{text-align:left;width:47%}tr{break-inside:avoid}.total{align-self:end;min-width:50%;border:1px solid #555;margin-top:16px;padding:10px;display:flex;justify-content:space-between;font-size:16px;font-weight:700;gap:12px}.spacer{flex:1;min-height:20px}footer{border-top:1px solid #333;padding-top:10px;display:grid;grid-template-columns:100px 1fr;gap:16px;break-inside:avoid}footer img{width:100px;height:100px}.note{font-size:10px;margin-top:5px}@media(max-width:650px){.sheet{padding:18px;min-height:0}.head{grid-template-columns:1fr 48px 1fr;gap:7px}.grid{grid-template-columns:1fr}.total{min-width:0;width:100%}}@media print{body{background:white}.toolbar{display:none}.sheet{padding:0;margin:0;min-height:267mm;max-width:none}.head,.block,.total,footer{break-inside:avoid}}</style></head><body><div class="toolbar"><button onclick="window.print()">Imprimir / Guardar como PDF</button></div><main class="sheet"><div class="top">ORIGINAL</div><header class="head"><div><h2>NEXT WORK</h2>'+field('Razón social',d.issuer.name)+field('Domicilio fiscal',d.issuer.address)+field('Condición IVA','Responsable Monotributo')+'</div><div class="letter"><strong>C</strong><small>COD. 011</small></div><div><h1>FACTURA</h1>'+field('Punto de venta','00002')+field('Comp. Nro.',n)+field('Fecha de emisión',dt(date))+field('CUIT',d.issuer.cuit)+field('Ingresos Brutos',d.issuer.iibb)+field('Inicio de actividades',dt(d.issuer.start))+'</div></header><section class="block"><h2>Datos del receptor</h2><div class="grid">'+field('Nombre / Razón social',d.receiver.name)+field('CUIT',d.docNumber)+field('Domicilio',d.receiver.address)+field('Condición IVA',d.receiver.condition)+field('Condición de venta',d.sale)+'</div></section><section class="block"><h2>'+esc(({1:'Productos',2:'Servicios',3:'Productos y servicios'})[d.concept])+'</h2>'+(d.concept!==1?'<div class="grid">'+field('Período desde',dt(d.from))+field('Hasta',dt(d.to))+field('Vencimiento de pago',dt(d.due))+'</div>':'')+'<table><thead><tr><th>Descripción</th><th>Cantidad</th><th>Precio unitario</th><th>Subtotal</th></tr></thead><tbody>'+itemRows+'</tbody></table></section><div class="total"><span>Importe total (PES)</span><span>'+esc(pesos(d.totalCents/100))+'</span></div><div class="spacer"></div><footer><img src="'+qr+'" alt="Código QR de ARCA"><div><h2>Comprobante autorizado</h2>'+field('CAE',r.cae)+field('Vencimiento CAE',dt(r.vencimiento))+'<div class="note">La autorización de ARCA se refiere a los aspectos formales del comprobante y no implica reconocimiento de la existencia o legitimidad de la operación.</div></div></footer></main></body></html>';
+  const uri=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+  if(target){try{target.opener=null;}catch{}target.location.replace(uri);}else{out.textContent='El navegador bloqueó la ventana. ';const link=document.createElement('a');link.href=uri;link.target='_blank';link.rel='noopener';link.textContent='Abrir factura autorizada';out.appendChild(link);}
+  setTimeout(()=>URL.revokeObjectURL(uri),30*60*1000);
+ }catch(e){try{target?.close();}catch{}out.textContent='Factura autorizada guardada. No se pudo generar la vista de impresión: '+(e.message||'error de QR')+'. No emitas otra factura; recuperá el comprobante.';}
+}
 
 function initPersonalIssuer(){
  const status=$('fpIssuerStatus'),btn=$('fpIssuerLoad');
