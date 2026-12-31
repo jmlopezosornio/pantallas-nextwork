@@ -415,29 +415,39 @@ function initPersonal(){
 function initProductionCheck(){
  const homoOut=$('fpV18Result'),panel=homoOut?.closest('.fact-notice');
  if(!panel)return;
- panel.insertAdjacentHTML('afterend','<div class="fact-notice" style="border:1px solid #b9cadf;background:#f1f6fc;margin-top:14px"><strong>V20 · ARCA producción · Verificación de conexión</strong><p>Solo superadministradores. Consulta real del punto de venta 00002 y numeración de Factura C. No solicita CAE ni reserva comprobantes; la emisión permanece desactivada.</p><div class="fact-actions"><button type="button" class="secondary" id="fpV20Status">Consultar configuración V20</button><button type="button" class="primary" id="fpV20Check">Verificar conexión con ARCA</button></div><p id="fpV20Result" role="status" class="fact-arca-caption">Sin verificar. No se emitieron comprobantes desde esta función.</p></div>');
- const status=$('fpV20Status'),check=$('fpV20Check'),out=$('fpV20Result');
+ panel.insertAdjacentHTML('afterend','<div class="fact-notice" style="border:1px solid #b9cadf;background:#f1f6fc;margin-top:14px"><strong>V20 · ARCA producción · Verificación de conexión</strong><p>Solo superadministradores. Consulta real del punto de venta 00002, numeración y validación del borrador personal. Para esta etapa: emisor monotributista, receptor con CUIT y máximo $1.000.000. No solicita CAE ni reserva comprobantes; la emisión permanece desactivada.</p><div class="fact-actions"><button type="button" class="secondary" id="fpV20Status">Consultar configuración V20</button><button type="button" class="primary" id="fpV20Check">Verificar conexión con ARCA</button><button type="button" class="secondary" id="fpV20Preflight">Comprobar factura real (sin emitir)</button></div><p id="fpV20Result" role="status" class="fact-arca-caption">Sin verificar. No se emitieron comprobantes desde esta función.</p></div>');
+ const status=$('fpV20Status'),check=$('fpV20Check'),preflight=$('fpV20Preflight'),out=$('fpV20Result');
  async function run(action){
-  status.disabled=check.disabled=true;
+  let borrador=null;
+  if(action==='preflight'){
+   const d=personalRead();if(d.error){out.textContent='Completá el borrador personal: '+d.error;return;}
+   borrador={cuit:d.cuit,iva:d.iva,condition:d.condition,docType:d.docType,doc:d.doc,date:d.date,concept:d.concept,from:d.from,to:d.to,due:d.due,sale:d.sale,rows:d.rows.map(r=>({description:r.description,qty:r.qty,price:r.price})),total:d.total};
+  }
+  status.disabled=check.disabled=preflight.disabled=true;
   out.textContent=action==='status'?'Consultando configuración…':'Comprobando conexión real con ARCA, sin solicitar CAE…';
   try{
-   const {data,error}=await base.db.functions.invoke('facturacion-conexion-prod',{body:{action}});
+   const {data,error}=await base.db.functions.invoke('facturacion-conexion-prod',{body:borrador?{action,borrador}:{action}});
    if(error){let msg='No se pudo confirmar la consulta de producción.';try{const d=await error.context?.json();if(d?.error){msg=d.error+(d.codigoWSAA?' · Código WSAA: '+d.codigoWSAA:'');const p=d.puntoDiagnostico;if(p&&typeof p.estado==='string'){const parts=[p.estado];if(Number.isSafeInteger(p.cantidadPuntos))parts.push('Puntos encontrados: '+p.cantidadPuntos);if(Array.isArray(p.puntos))parts.push('Puntos informados: '+(p.puntos.join(', ')||'ninguno'));if(p.tipoEmision)parts.push('Tipo informado: '+p.tipoEmision);if(p.bloqueado)parts.push('Bloqueado: '+p.bloqueado);if(p.fechaBaja)parts.push('Fecha de baja: '+p.fechaBaja);if(Array.isArray(p.codigos)&&p.codigos.length)parts.push('Códigos ARCA: '+p.codigos.join(', '));if(Array.isArray(p.eventos)&&p.eventos.length)parts.push('Eventos ARCA: '+p.eventos.join(', '));if(p.codigoFault)parts.push('Código SOAP: '+p.codigoFault);if(d.numeracionConfirmada===true&&Number.isSafeInteger(d.ultimo)&&d.ultimo>=0){parts.push('Numeración confirmada: último '+d.ultimo);if(Number.isSafeInteger(d.proximo)&&d.proximo===d.ultimo+1)parts.push('Próximo orientativo: 00002-'+String(d.proximo).padStart(8,'0'));}else if(d.numeracionConfirmada===false){parts.push('Numeración no confirmada');}msg+=' · '+parts.join(' · ');}}}catch{}throw Error(msg);}
    if(!data?.ok||data.version!=='V20'||data.ambiente!=='produccion'||data.soloLectura!==true||data.emisionHabilitada!==false||data.emisionSolicitada!==false)throw Error('Respuesta V20 no confirmada.');
    const diag=data.diagnostico||{},labels={ambiente:'Ambiente',cuit:'CUIT emisor',puntoVenta:'Punto de venta',certificado:'Certificado',clave:'Clave privada',interruptor:'Interruptor de emisión desactivado'};
    const parts=['Conexión V20 confirmada','Ambiente: producción','Configuración: '+(data.configuracionCompleta?'completa':'pendiente')];
    for(const k of Object.keys(labels))if(['CORRECTO','PRESENTE','AUSENTE','INVALIDO'].includes(diag[k]))parts.push(labels[k]+': '+diag[k].toLowerCase());
-   if(action==='check'){
+   if(action==='check'||action==='preflight'){
     if(data.wsaa!==true||data.puntoHabilitado!==true||data.ptoVta!==2||data.tipo!==11||!Number.isSafeInteger(data.ultimo)||data.ultimo<0||data.ultimo>99999999)throw Error('ARCA no confirmó autenticación y numeración.');
     parts.push('WSAA: autenticación correcta','Punto 00002: habilitado para CAE',data.ultimo===0?'Sin Facturas C autorizadas en este punto de venta':'Última Factura C: 00002-'+String(data.ultimo).padStart(8,'0'));
     if(data.ultimo<99999999&&data.proximo===data.ultimo+1)parts.push('Próximo número orientativo: 00002-'+String(data.proximo).padStart(8,'0'));
    }
-   parts.push('Solo lectura. Emisión desactivada. No se solicitó CAE.');
+   if(action==='preflight'){
+    const pf=data.preflight;
+    if(!pf?.ok||pf.catalogoConfirmado!==true||pf.reservaCreada!==false||pf.padronVerificado!==false||!Number.isSafeInteger(pf.totalCents)||pf.totalCents!==Math.round(borrador.total*100)||pf.netCents!==pf.totalCents||pf.ivaCents!==0)throw Error('Validación de borrador no confirmada.');
+    parts.push('Borrador comprobado', 'Total recalculado: '+pesos(pf.totalCents/100),'Factura C: IVA $0,00','Condición IVA del receptor: catálogo compatible (no se verificó padrón)');
+   }
+   parts.push('Solo lectura. Sin reserva. Emisión desactivada. No se solicitó CAE.');
    out.textContent=parts.join(' · ');
   }catch(e){out.textContent='Verificación V20 no completada: '+(e.message||'Error de conexión')+' · No se solicitó CAE.';}
-  finally{status.disabled=check.disabled=false;}
+  finally{status.disabled=check.disabled=preflight.disabled=false;}
  }
- status.onclick=()=>run('status');check.onclick=()=>run('check');
+ status.onclick=()=>run('status');check.onclick=()=>run('check');preflight.onclick=()=>run('preflight');
 }
 
 function initVariableHomo(){
