@@ -1,4 +1,4 @@
-// ARCUVA / pruebas — V19: Factura C, prevalidación de homologación y autorización con control de servidor.
+// ARCUVA / pruebas — V22: formulario personal, clientes, borradores e historial fiscal; autorización V21 conservada.
 (()=>{
 'use strict';
 const base=window.ArcuvaPortalBase,root=document.getElementById('facturacionRoot');
@@ -34,24 +34,167 @@ function v22Fold(label,nodes,open=false){
  const summary=document.createElement('summary');summary.textContent=label;summary.style.cssText='cursor:pointer;font-weight:700;color:#18365c;padding:8px 0';
  list[0].before(d);d.append(summary);list.forEach(n=>d.append(n));return d;
 }
+
+const V22C='fact_v22_clientes',V22D='fact_v22_borradores';
+const v22Fields=['fpName','fpCond','fpDocType','fpDoc','fpClientAddress','fpSale','fpDate','fpConcept','fpFrom','fpTo','fpDue'];
+let v22LinkedOperation=null,v22Clients=[],v22DraftId=null,v22Base='',v22ClientId=null,v22History=[],v22Drafts=[],v22SaveBusy=false,v22HistSeq=0;
+const v22Allowed=()=>{const p=base.getProfile();return !!(p?.activo&&p?.es_superadmin);};
+const v22Btn=(id,label,primary=false)=>'<button type="button" class="'+(primary?'primary':'secondary')+'" id="'+id+'">'+label+'</button>';
+const v22Input=(id,label,type='text')=>'<label class="fact-field"><span>'+label+'</span><input id="'+id+'" type="'+type+'"></label>';
+const v22Select=(id,label,options)=>'<label class="fact-field"><span>'+label+'</span><select id="'+id+'">'+options.map(([v,l])=>'<option value="'+esc(v)+'">'+esc(l)+'</option>').join('')+'</select></label>';
+const v22Msg=(id,s)=>{if($(id))$(id).textContent=s;};
+const v22Norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const v22Match=(row,q)=>v22Norm([row.nombre,row.alias,row.doc_number].join(' ')).includes(v22Norm(q))|| (!!q.replace(/\D/g,'')&&/^[\d\s-]+$/.test(q)&&String(row.doc_number).includes(q.replace(/\D/g,'')));
+function v22Snapshot(){
+ const fields=Object.fromEntries(v22Fields.map(id=>[id,$(id).value]));
+ const rows=[...$('fpRows').children].map(r=>Object.fromEntries(['description','qty','price'].map(k=>[k,r.querySelector('[data-p="'+k+'"]').value])));
+ return {fields,rows};
+}
+function v22Dirty(){return JSON.stringify(v22Snapshot())!==v22Base;}
+function v22Reset(){
+ const today=personalDate();const defaults={fpName:'',fpCond:'',fpDocType:'CUIT',fpDoc:'',fpClientAddress:'',fpSale:'Cuenta corriente',fpDate:today,fpConcept:'2',fpFrom:today,fpTo:today,fpDue:today};
+ v22Apply({fields:defaults,rows:[{description:'',qty:'1',price:''}]});v22DraftId=null;v22LinkedOperation=null;v22Base=JSON.stringify(v22Snapshot());v22Msg('v22DraftStatus','Nueva factura');if($('v22ClientSearch'))$('v22ClientSearch').value='';v22RenderPicker();
+}
+function v22Apply(data){
+ for(const id of v22Fields)$(id).value=String(data.fields?.[id]??'');
+ $('fpDocType').onchange();$('fpConcept').onchange();$('fpRows').replaceChildren();
+ for(const row of (Array.isArray(data.rows)&&data.rows.length?data.rows:[{}]).slice(0,30)){
+  addPersonalRow();const el=$('fpRows').lastElementChild;for(const k of ['description','qty','price'])el.querySelector('[data-p="'+k+'"]').value=String(row[k]??(k==='qty'?'1':''));
+ }
+ updatePersonalTotal();$('fpName').dispatchEvent(new Event('input',{bubbles:true}));
+}
 function v22Personal(){
  const host=$('factPersonalRoot'),panel=host?.querySelector('details');if(!panel)return;
- panel.open=true;panel.querySelector('summary').textContent='Nueva factura C · Emisor personal';
+ panel.open=true;panel.querySelector('summary').hidden=true;
+ const intro=panel.querySelector(':scope > p');if(intro)intro.hidden=true;
+ const notice=panel.querySelector(':scope > .fact-notice');if(notice)notice.hidden=true;
  const issuer=$('fpIssuerLoad')?.closest('.fact-items-head');
  if(issuer)v22Fold('Datos fiscales del emisor',[issuer,$('fpIssuerStatus'),$('fpIssuer')?.closest('.fact-grid')]);
- const tech=['fpValidate','fpServerValidate','fpFiscalCheck','fpCheckSequence'].map($);
- v22Fold('Validaciones técnicas del borrador',tech);
- v22Fold('Herramientas ARCA · Homologación y conexión',[ $('fpV18Result')?.closest('.fact-notice'),$('fpV20Result')?.closest('.fact-notice') ]);
+ const receptor=$('fpName').closest('.fact-grid'),receptorTitle=receptor.previousElementSibling;
+ receptorTitle.innerHTML='<h3>Cliente</h3>';
+ const picker=document.createElement('div');picker.innerHTML='<div class="fact-actions">'+v22Input('v22ClientSearch','Buscar por nombre o CUIT','search')+v22Btn('v22ClientNew','+ Nuevo cliente')+'</div><div id="v22Picker"></div><p class="fact-arca-caption" id="v22Chosen">Seleccioná un cliente registrado o completá sus datos.</p>';
+ receptor.before(picker);
+ const sale=$('fpSale').closest('label');const invoice=$('fpDate').closest('.fact-grid');invoice.prepend(sale);
+ v22Fold('Datos fiscales del cliente',[receptor],true);
+ const period=v22Fold('Período del servicio y vencimiento',['fpFrom','fpTo','fpDue'].map(id=>$(id).closest('label')));if(period)period.style.gridColumn='1/-1';
+ const technical=v22Fold('Validaciones y herramientas de conexión',[...['fpValidate','fpServerValidate','fpFiscalCheck','fpCheckSequence'].map($),$('fpV18Result')?.closest('.fact-notice'),$('fpV20Result')?.closest('.fact-notice')]);if(technical)technical.id='v22PersonalTech';
+ $('fpV21New').textContent='Cerrar operación anterior';
  const title=$('fpV21Result')?.closest('.fact-notice')?.querySelector('strong');if(title)title.textContent='Emisión fiscal · Factura C';
- const preview=$('fpPrint');if(preview)preview.textContent='Vista previa / PDF';
+ const p=$('fpV21Result')?.closest('.fact-notice')?.querySelector('p');if(p)p.textContent='Comprobá los datos antes de emitir. La emisión requiere habilitación y confirmación expresa.';
+ $('fpPrint').textContent='Vista previa / PDF';$('fpPrint').className='secondary';$('fpClear').textContent='Nueva / limpiar';
+ $('fpClear').onclick=()=>{if(!v22SaveBusy&&(!v22Dirty()||confirm('¿Descartar cambios sin guardar?')))v22Reset();};
+ $('fpPrint').before(Object.assign(document.createElement('button'),{id:'v22SaveDraft',type:'button',className:'primary',textContent:'Guardar borrador'}));
+ $('v22SaveDraft').onclick=()=>v22SaveDraft().catch(e=>v22Msg('v22DraftStatus',e.message||String(e)));
+ $('fpResult').before(Object.assign(document.createElement('p'),{id:'v22DraftStatus',className:'fact-arca-caption',textContent:'Nueva factura'}));
+ $('v22ClientSearch').oninput=v22RenderPicker;$('v22ClientNew').onclick=()=>{v22EditClient(null,true);v22Tab('clientes');};
+ $('fpSale').value='Cuenta corriente';v22Base=JSON.stringify(v22Snapshot());
+}
+function v22Tab(name){
+ for(const el of root.querySelectorAll('[data-v22-panel]'))el.hidden=el.dataset.v22Panel!==name;
+ for(const el of root.querySelectorAll('[data-v22-tab]')){const selected=el.dataset.v22Tab===name;el.className=selected?'primary':'secondary';el.setAttribute('aria-selected',String(selected));}
+ if(name==='clientes')v22LoadClients();if(name==='borradores')v22LoadDrafts();if(name==='emitidas')v22LoadHistory();
 }
 function v22Layout(){
- const head=root.querySelector('.fact-head');if(head){head.querySelector('p').textContent='Facturación personal y borradores comerciales separados.';head.querySelector('.fact-status').textContent='V22 · PRUEBAS';}
- const notice=root.querySelector(':scope > .fact-notice');
- const homo=root.querySelector(':scope > .fact-arca-status');
- const history=$('factExpHistory')?.closest('.fact-history');
- const technical=v22Fold('Configuración técnica · Homologación',[notice,homo,history]);if(technical)root.append(technical);
- v22Fold('Borradores comerciales de Arcuva',[root.querySelector(':scope > .fact-layout'),$('factHistory')?.closest('.fact-history')]);
+ const head=root.querySelector('.fact-head');if(head){head.querySelector('p').textContent='';head.querySelector('p').hidden=true;head.querySelector('.fact-status').textContent='V22 · PRUEBAS';}
+ const tabs=document.createElement('nav');tabs.className='fact-actions';tabs.setAttribute('aria-label','Facturación');tabs.style.marginBottom='16px';head.after(tabs);
+ const allowed=v22Allowed();
+ const add=(id,title,nodes)=>{const section=document.createElement('section');section.dataset.v22Panel=id;section.hidden=true;for(const n of nodes.filter(Boolean))section.append(n);root.append(section);const b=document.createElement('button');b.type='button';b.dataset.v22Tab=id;b.textContent=title;b.onclick=()=>v22Tab(id);tabs.append(b);return section;};
+ const main=$('factPersonalRoot');const technical=[root.querySelector(':scope > .fact-notice'),root.querySelector(':scope > .fact-arca-status'),$('factExpHistory')?.closest('.fact-history'),$('v22PersonalTech')];
+ if(allowed){
+  add('nueva','Nueva factura',[main]);
+  const h=add('emitidas','Facturas emitidas',[]);h.innerHTML='<div class="fact-card"><div class="fact-items-head"><h3>Facturas emitidas</h3>'+v22Btn('v22HistRefresh','Actualizar')+'</div><div class="fact-grid">'+v22Select('v22Range','Período',[['all','Todas'],['month','Este mes'],['year','Este año'],['custom','Rango de fechas']])+v22Input('v22HistFrom','Desde','date')+v22Input('v22HistTo','Hasta','date')+v22Input('v22HistSearch','Buscar cliente, CUIT, número o CAE','search')+v22Select('v22HistSort','Orden',[['desc','Más recientes'],['asc','Más antiguas'],['client','Cliente A–Z']])+'</div><div class="fact-actions">'+v22Btn('v22Excel','Excel (CSV)')+v22Btn('v22Pdf','Listado / PDF')+'</div><p id="v22HistStatus" role="status"></p><div id="v22HistList" style="overflow:auto"></div></div>';
+  const d=add('borradores','Borradores',[]);d.innerHTML='<div class="fact-card"><div class="fact-items-head"><h3>Borradores personales</h3>'+v22Btn('v22DraftRefresh','Actualizar')+'</div><p id="v22DraftListStatus" role="status"></p><div id="v22DraftList"></div></div>';
+  const c=add('clientes','Clientes',[]);c.innerHTML='<div class="fact-card"><div class="fact-items-head"><h3>Clientes personales</h3>'+v22Btn('v22AddClient','+ Nuevo cliente',true)+'</div>'+v22Input('v22ClientFilter','Buscar nombre o CUIT','search')+'<label><input id="v22Inactive" type="checkbox"> Mostrar inactivos</label><p id="v22ClientStatus" role="status"></p><div id="v22ClientEditor" hidden></div><div id="v22ClientList"></div></div>';
+  add('tecnica','Configuración técnica',technical);
+  $('v22HistRefresh').onclick=v22LoadHistory;$('v22Range').onchange=()=>{v22Range();v22LoadHistory();};for(const id of ['v22HistFrom','v22HistTo'])$(id).onchange=v22LoadHistory;
+  $('v22HistSearch').oninput=v22RenderHistory;$('v22HistSort').onchange=v22RenderHistory;$('v22Excel').onclick=v22ExportCSV;$('v22Pdf').onclick=v22ExportPDF;v22Range();
+  $('v22DraftRefresh').onclick=v22LoadDrafts;$('v22AddClient').onclick=()=>v22EditClient();$('v22ClientFilter').oninput=v22RenderClients;$('v22Inactive').onchange=v22RenderClients;
+ }else{main.hidden=true;technical.filter(Boolean).forEach(n=>n.hidden=true);}
+ add('arcuva','Arcuva · Comercial',[root.querySelector(':scope > .fact-layout'),$('factHistory')?.closest('.fact-history')]);
+ v22Tab(allowed?'nueva':'arcuva');if(allowed)v22LoadClients();
+}
+async function v22LoadClients(){
+ if(!v22Allowed())return;
+ try{let all=[];for(let start=0;;start+=200){const {data,error}=await base.db.from(V22C).select('*').order('nombre').order('id').range(start,start+199);if(error)throw error;all.push(...(data||[]));if(data.length<200)break;}v22Clients=all;v22RenderPicker();v22RenderClients();v22Msg('v22ClientStatus',all.filter(c=>c.activo).length+' clientes activos');}
+ catch(e){v22Msg('v22ClientStatus','No se pudieron cargar: '+(e.message||e));v22Msg('v22Chosen','No se pudo cargar el registro de clientes.');}
+}
+function v22RenderPicker(){
+ const box=$('v22Picker');if(!box)return;const q=$('v22ClientSearch').value.trim();box.replaceChildren();if(!q)return;
+ const list=v22Clients.filter(c=>c.activo&&v22Match(c,q)).slice(0,30);
+ for(const c of list){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=c.nombre+' · '+(c.doc_number||'Sin documento');b.onclick=()=>v22Choose(c);box.append(b);}
+ if(!list.length)box.textContent='Sin coincidencias. Podés registrar un cliente nuevo.';
+}
+function v22Choose(c){
+ for(const [id,v] of Object.entries({fpName:c.nombre,fpCond:c.condicion,fpDocType:c.doc_type,fpDoc:c.doc_number,fpClientAddress:c.domicilio}))$(id).value=v;
+ $('fpDocType').onchange();$('fpName').dispatchEvent(new Event('input',{bubbles:true}));$('v22ClientSearch').value='';v22RenderPicker();v22Msg('v22Chosen',c.nombre+' · '+c.doc_type+' '+c.doc_number+' · '+c.condicion);$('fpName').closest('details').open=false;
+}
+function v22RenderClients(){
+ const box=$('v22ClientList');if(!box)return;const q=$('v22ClientFilter').value.trim();
+ const list=v22Clients.filter(c=>($('v22Inactive').checked||c.activo)&&v22Match(c,q));box.innerHTML=list.length?list.map(c=>'<div class="fact-draft"><div class="fact-draft-meta"><strong>'+esc(c.nombre)+'</strong><small>'+esc(c.doc_type+' '+c.doc_number+' · '+c.condicion+(c.activo?'':' · Inactivo'))+'</small></div><div class="fact-actions"><button type="button" class="secondary" data-edit="'+esc(c.id)+'">Editar</button><button type="button" class="secondary" data-toggle="'+esc(c.id)+'">'+(c.activo?'Desactivar':'Reactivar')+'</button>'+(c.activo?'<button type="button" class="primary" data-use="'+esc(c.id)+'">Facturar</button>':'')+'</div></div>').join(''):'No hay clientes para mostrar.';
+ box.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>v22EditClient(v22Clients.find(c=>c.id===b.dataset.edit)));
+ box.querySelectorAll('[data-use]').forEach(b=>b.onclick=()=>{v22Choose(v22Clients.find(c=>c.id===b.dataset.use));v22Tab('nueva');});
+ box.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=async()=>{const c=v22Clients.find(c=>c.id===b.dataset.toggle);if(!confirm((c.activo?'¿Desactivar ':'¿Reactivar ')+c.nombre+'?'))return;try{const {error}=await base.db.from(V22C).update({activo:!c.activo,actualizado_en:new Date().toISOString()}).eq('id',c.id);if(error)throw error;await v22LoadClients();}catch(e){v22Msg('v22ClientStatus',e.message||e);}});
+}
+function v22EditClient(c=null,fromInvoice=false){
+ const box=$('v22ClientEditor');if(!box)return;v22ClientId=c?.id||null;box.hidden=false;box.innerHTML='<div class="fact-card"><h3>'+(c?'Editar cliente':'Registrar cliente')+'</h3><div class="fact-grid">'+v22Input('v22CName','Nombre / Razón social *')+v22Input('v22CAlias','Nombre comercial')+v22Select('v22CDocType','Documento',[['CUIT','CUIT'],['DNI','DNI'],['Sin identificar','Sin identificar']])+v22Input('v22CDoc','Número de documento')+v22Select('v22CCond','Condición IVA',[['','Seleccionar'],...['Responsable Inscripto','Monotributista','IVA exento','Consumidor final'].map(x=>[x,x])])+v22Input('v22CAddress','Domicilio')+v22Input('v22CEmail','Correo','email')+v22Input('v22CPhone','Teléfono','tel')+'</div><div class="fact-actions">'+v22Btn('v22CImport','Copiar datos de Arcuva')+v22Btn('v22CSave','Guardar cliente',true)+v22Btn('v22CCancel','Cancelar')+'</div><div id="v22CImportBox" hidden></div><p id="v22CMsg" role="status"></p></div>';
+ const fields={v22CName:'nombre',v22CAlias:'alias',v22CDocType:'doc_type',v22CDoc:'doc_number',v22CCond:'condicion',v22CAddress:'domicilio',v22CEmail:'email',v22CPhone:'telefono'};
+ for(const [id,k] of Object.entries(fields))if(c)$(id).value=c[k]??'';
+ $('v22CCancel').onclick=()=>box.hidden=true;
+ $('v22CImport').onclick=()=>{const out=$('v22CImportBox');out.hidden=false;out.innerHTML='<p>Copiar a un registro personal independiente (no modifica Arcuva).</p><select id="v22ImportSelect"><option value="">Seleccionar cliente de Arcuva</option>'+clients.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.razon_social||x.nombre)+'</option>').join('')+'</select>';$('v22ImportSelect').onchange=()=>{const x=clients.find(c=>c.id===$('v22ImportSelect').value);if(!x)return;for(const [id,v] of Object.entries({v22CName:x.razon_social||x.nombre,v22CAlias:x.nombre,v22CDocType:'CUIT',v22CDoc:x.cuit,v22CCond:x.condicion_iva,v22CAddress:x.direccion,v22CEmail:x.email,v22CPhone:x.telefono}))$(id).value=v??'';};};
+ $('v22CSave').onclick=async()=>{const b=$('v22CSave');if(b.disabled)return;b.disabled=true;try{const row=Object.fromEntries(Object.entries(fields).map(([id,k])=>[k,$(id).value.trim()]));row.doc_number=row.doc_number.replace(/[-\s]/g,'');if(row.doc_type==='Sin identificar')row.doc_number='';if(!row.nombre||!row.condicion||!$('v22CEmail').validity.valid|| (row.doc_type==='CUIT'&&!cuitValid(row.doc_number))||(row.doc_type==='DNI'&&!/^\d{7,8}$/.test(row.doc_number))||(row.condicion!=='Consumidor final'&&row.doc_type!=='CUIT'))throw Error('Revisá nombre, documento, condición IVA y correo.');row.actualizado_en=new Date().toISOString();
+ const q=v22ClientId?base.db.from(V22C).update(row).eq('id',v22ClientId):base.db.from(V22C).insert(row);const {data,error}=await q.select().single();if(error)throw error;box.hidden=true;await v22LoadClients();if(fromInvoice){v22Choose(data);v22Tab('nueva');}}
+ catch(e){v22Msg('v22CMsg',e.code==='23505'?'Ya existe un cliente con este documento. Editalo desde el listado.':e.message||e);}finally{b.disabled=false;}};
+}
+async function v22SaveDraft(operationId=null){
+ if(v22SaveBusy)throw Error('Esperá a que termine el guardado.');v22SaveBusy=true;const button=$('v22SaveDraft');if(button)button.disabled=true;
+ try{const snapshot=v22Snapshot(),row={datos:snapshot,actualizado_en:new Date().toISOString()};if(operationId)row.operation_id=operationId;
+ const q=v22DraftId?base.db.from(V22D).update(row).eq('id',v22DraftId).is('operation_id',null).eq('archivado',false):base.db.from(V22D).insert(row);
+ const {data,error}=await q.select('id').single();if(error)throw error;v22DraftId=data.id;if(operationId)v22LinkedOperation=operationId;v22Base=JSON.stringify(snapshot);v22Msg('v22DraftStatus',operationId?'Borrador vinculado a operación fiscal':'Borrador guardado');return data.id;
+ }finally{v22SaveBusy=false;if(button)button.disabled=false;}
+}
+async function v22LoadDrafts(){
+ try{const {data:states,error:se}=await base.db.rpc('fact_v22_estado_borradores');if(se)throw se;const map=new Map((states||[]).map(x=>[x.id,x.estado]));let all=[];for(let start=0;;start+=200){const {data,error}=await base.db.from(V22D).select('*').eq('archivado',false).order('actualizado_en',{ascending:false}).order('id').range(start,start+199);if(error)throw error;all.push(...data);if(data.length<200)break;}
+ v22Drafts=all.filter(x=>map.get(x.id)!=='APROBADO').map(x=>({...x,fiscal:map.get(x.id)||null}));const box=$('v22DraftList');if(!box)return;box.innerHTML=v22Drafts.length?v22Drafts.map(d=>'<div class="fact-draft"><div class="fact-draft-meta"><strong>'+esc(d.datos?.fields?.fpName||'Sin cliente')+'</strong><small>'+esc(d.datos?.fields?.fpDate||'Sin fecha')+(d.operation_id?' · '+esc(d.fiscal||'Operación a verificar'):'')+'</small></div><div class="fact-actions">'+(!d.operation_id||d.fiscal==='RECHAZADO'?'<button class="secondary" data-open="'+d.id+'">Abrir</button><button class="secondary" data-delete="'+d.id+'">Eliminar</button>':'')+(!d.operation_id||d.fiscal==='RECHAZADO'?'<button class="secondary" data-copy="'+d.id+'">Duplicar</button>':'')+'</div></div>').join(''):'No hay borradores pendientes.';
+ v22Msg('v22DraftListStatus',v22Drafts.length+' borradores pendientes');
+ const open=async(id,copy)=>{if(v22Dirty()&&!confirm('¿Descartar cambios sin guardar?'))return;const d=v22Drafts.find(x=>x.id===id);if(!copy&&d.fiscal==='RECHAZADO'){const {error}=await base.db.from(V22D).update({operation_id:null}).eq('id',id).eq('operation_id',d.operation_id);if(error){v22Msg('v22DraftListStatus',error.message);return;}}v22DraftId=copy?null:id;v22LinkedOperation=null;v22Apply(d.datos);v22Base=copy?'':JSON.stringify(v22Snapshot());v22Msg('v22Chosen','Datos del cliente del borrador');v22Msg('v22DraftStatus',copy?'Copia sin guardar':'Borrador guardado');v22Tab('nueva');};
+ box.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>open(b.dataset.open,false));box.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>open(b.dataset.copy,true));
+ box.querySelectorAll('[data-delete]').forEach(b=>b.onclick=async()=>{if(!confirm('¿Eliminar este borrador? No elimina ninguna factura emitida.'))return;const d=v22Drafts.find(x=>x.id===b.dataset.delete);let q=base.db.from(V22D).delete().eq('id',d.id);q=d.operation_id?q.eq('operation_id',d.operation_id):q.is('operation_id',null);const {error}=await q;if(error){v22Msg('v22DraftListStatus',error.message);return;}if(v22DraftId===d.id)v22DraftId=null;v22LoadDrafts();});
+ }catch(e){v22Msg('v22DraftListStatus','No se pudo cargar: '+(e.message||e));}
+}
+function v22Range(){
+ const mode=$('v22Range').value,today=dateToday(),year=today.slice(0,4),month=today.slice(0,7);const a=$('v22HistFrom'),b=$('v22HistTo');
+ a.disabled=b.disabled=mode!=='custom';if(mode==='month'){a.value=month+'-01';const [y,m]=month.split('-').map(Number);b.value=month+'-'+new Date(y,m,0).getDate();}if(mode==='year'){a.value=year+'-01-01';b.value=year+'-12-31';}if(mode==='all'){a.value=b.value='';}
+}
+async function v22LoadHistory(){
+ const seq=++v22HistSeq;v22History=[];v22RenderHistory();v22Msg('v22HistStatus','Consultando comprobantes autorizados…');const a=$('v22HistFrom').value||null,b=$('v22HistTo').value||null;
+ if(a&&b&&a>b){v22Msg('v22HistStatus','El rango de fechas no es válido.');return;}
+ try{let all=[];for(let offset=0;;offset+=200){const {data,error}=await base.db.rpc('fact_v22_historial',{p_desde:a,p_hasta:b,p_offset:offset});if(error)throw error;if(seq!==v22HistSeq)return;all.push(...data);if(data.length<200)break;}v22History=all;v22RenderHistory();}
+ catch(e){if(seq===v22HistSeq)v22Msg('v22HistStatus','No se pudo consultar: '+(e.message||e));}
+}
+const v22Number=r=>'00002-'+String(r.numero).padStart(8,'0');
+const v22Date=r=>String(r.datos?.date||'').replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
+function v22Filtered(){
+ const q=v22Norm($('v22HistSearch').value.trim()),sort=$('v22HistSort').value;
+ return v22History.filter(r=>v22Norm([v22Number(r),r.datos?.receiver?.name,r.datos?.docNumber,r.respuesta?.cae,v22Date(r)].join(' ')).includes(q)).sort((a,b)=>sort==='client'?String(a.datos?.receiver?.name||'').localeCompare(String(b.datos?.receiver?.name||''),'es'):sort==='asc'?v22Date(a).localeCompare(v22Date(b))||a.numero-b.numero:v22Date(b).localeCompare(v22Date(a))||b.numero-a.numero);
+}
+const v22Total=rows=>rows.reduce((s,r)=>s+Number(r.datos?.totalCents||0),0)/100;
+const v22Headers=['Fecha','Factura C','Cliente','Documento','Importe','CAE'];
+const v22Cells=r=>[v22Date(r),v22Number(r),r.datos?.receiver?.name||'',r.datos?.docNumber||'',Number(r.datos?.totalCents||0)/100,r.respuesta?.cae||''];
+function v22Table(rows,buttons=false){return '<table style="width:100%;border-collapse:collapse;text-align:left"><thead><tr>'+v22Headers.map(x=>'<th style="padding:8px">'+x+'</th>').join('')+(buttons?'<th></th>':'')+'</tr></thead><tbody>'+rows.map(r=>'<tr style="border-bottom:1px solid #ddd">'+v22Cells(r).map((x,i)=>'<td style="padding:8px">'+esc(i===4?pesos(x):x)+'</td>').join('')+(buttons?'<td><button type="button" class="secondary" data-fiscal="'+esc(r.id)+'">PDF</button></td>':'')+'</tr>').join('')+'</tbody></table>';}
+function v22RenderHistory(){
+ const rows=v22Filtered();$('v22HistList').innerHTML=rows.length?v22Table(rows,true):'No hay comprobantes para mostrar.';
+ v22Msg('v22HistStatus',rows.length+' facturas · Total: '+pesos(v22Total(rows)));
+ $('v22Excel').disabled=$('v22Pdf').disabled=!rows.length;
+ $('v22HistList').querySelectorAll('[data-fiscal]').forEach(b=>b.onclick=()=>printFiscalV21(rows.find(r=>r.id===b.dataset.fiscal),$('v22HistStatus')));
+}
+function v22ExportCSV(){
+ const cells=v=>'"'+String(v??'').replace(/^[=+\-@\t\r]/,x=>"'"+x).replace(/"/g,'""')+'"';
+ const rows=v22Filtered(),csv='\ufeff'+[v22Headers,...rows.map(r=>v22Cells(r).map((x,i)=>i===4?x.toFixed(2).replace('.',','):x)),['','','','TOTAL',v22Total(rows).toFixed(2).replace('.',','),'']].map(r=>r.map(cells).join(';')).join('\r\n');
+ const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='facturas-emitidas.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+}
+function v22ExportPDF(){
+ const rows=v22Filtered(),win=window.open('','_blank');if(!win){v22Msg('v22HistStatus','El navegador bloqueó la ventana de impresión.');return;}
+ win.document.write('<!doctype html><html lang="es"><meta charset="utf-8"><title>Facturas emitidas</title><style>@page{size:A4 landscape;margin:12mm}body{font:12px Arial;color:#111}th{background:#eee}tr{break-inside:avoid}@media print{button{display:none}}</style><h1>Facturas emitidas · Factura C</h1><p>'+esc($('v22HistFrom').value||'Sin límite')+' a '+esc($('v22HistTo').value||'Sin límite')+' · '+rows.length+' comprobantes · Total: '+esc(pesos(v22Total(rows)))+'</p>'+v22Table(rows)+'<button onclick="window.print()">Imprimir / Guardar PDF</button></html>');win.document.close();try{win.opener=null;}catch{}
 }
 
 function init(){
@@ -92,7 +235,7 @@ function init(){
  $('factWSFELast').addEventListener('click',()=>queryWSFE('wsfe-last','factWSFELast'));
  ['factWSFEStatus','factWSFETypes','factWSFEPoints'].forEach((id,i)=>$(id).addEventListener('click',()=>queryWSFE(['wsfe-dummy','wsfe-types','wsfe-points'][i],id)));
  reset();
- initPersonal();
+ if(v22Allowed())initPersonal();
  v22Layout();
  ready=true;
  rememberSaved();
@@ -279,7 +422,7 @@ async function loadClients(){
  const ids=(gs||[]).map(g=>g.id);
  if(!ids.length)clients=[];
  else{
- const {data,error}=await base.db.from('clientes').select('id,nombre,razon_social,cuit,condicion_iva,direccion,condiciones_venta,grupo_id').in('grupo_id',ids).order('nombre');
+ const {data,error}=await base.db.from('clientes').select('id,nombre,razon_social,cuit,condicion_iva,direccion,condiciones_venta,grupo_id,email,telefono').in('grupo_id',ids).order('nombre');
  if(error)throw error;clients=(data||[]).filter(c=>ids.includes(c.grupo_id));
  }
  const selected=$('factCliente').value;
@@ -485,6 +628,7 @@ function initProductionIssue(){
    if(record.estado==='APROBADO'){
     const r=record.respuesta;if(!/^\d{14}$/.test(r?.cae||'')||!/^\d{8}$/.test(r?.vencimiento||''))throw Error('Resultado autorizado incompleto; consultá estado.');
     parts.push('CAE de producción: '+r.cae,'Vencimiento: '+r.vencimiento,'Factura autorizada');
+    if(v22DraftId&&v22LinkedOperation===record.id){v22DraftId=null;v22LinkedOperation=null;v22Msg('v22DraftStatus','Factura autorizada. El borrador vinculado ya no figura entre pendientes.');}
    }
    if(pending())parts.push('Operación sin resolver. No reenviar. Usá Recuperar operación.');
    if(record.estado==='RECHAZADO')parts.push('Rechazo definitivo. Corregí los datos antes de una nueva operación.');
@@ -512,7 +656,9 @@ function initProductionIssue(){
    }
    if(action==='emit'){
     if(!checked||!enabled||!preflight||record||uncertain||preflight.snapshot!==JSON.stringify(payload))throw Error('Comprobá nuevamente el mismo borrador.');
-    const p=preflight;preflight=null;uncertain=true;out.textContent='Reservando y solicitando autorización fiscal. No cierres la página ni reenvíes.';
+    if(JSON.stringify(draftPayload())!==JSON.stringify(payload))throw Error('Los datos cambiaron. Comprobá nuevamente.');
+    await v22SaveDraft(id);
+    const p=preflight;if(!p||p.snapshot!==JSON.stringify(payload)){const {error}=await base.db.from(V22D).update({operation_id:null}).eq('id',v22DraftId).eq('operation_id',id);if(!error)v22LinkedOperation=null;throw Error(error?'El borrador quedó vinculado. Consultá estado; no reenvíes.':'El borrador cambió durante el guardado. Comprobá nuevamente.');}preflight=null;uncertain=true;out.textContent='Reservando y solicitando autorización fiscal. No cierres la página ni reenvíes.';
     const data=await invoke({action,requestId:id,borrador:payload,huella:p.huella,numeroEsperado:p.numero,confirmacion:'EMITIR-FACTURA-C-PRODUCCION'});
     show(data);uncertain=!record;
    }
@@ -730,7 +876,7 @@ function initVariableHomo(){
  controls();
 }
 
-function addPersonalRow(){const row=document.createElement('div');row.className='fact-item';row.innerHTML='<label class="fact-field fact-full"><span>Descripción *</span><input data-p="description" maxlength="250"></label><label class="fact-field"><span>Cantidad</span><input data-p="qty" type="number" min="0.001" max="1000000" step="0.001" value="1"></label><label class="fact-field"><span>Precio unitario final ($)</span><input data-p="price" type="number" min="0.01" max="1000000000" step="0.01" value=""></label><button class="secondary" type="button">Quitar</button>';row.querySelector('button').onclick=()=>{if($('fpRows').children.length>1){row.remove();updatePersonalTotal();$('fpResult').textContent='Cambios sin validar.';}};$('fpRows').appendChild(row);updatePersonalTotal();}
+function addPersonalRow(){const row=document.createElement('div');row.className='fact-item';row.innerHTML='<label class="fact-field fact-full"><span>Descripción *</span><input data-p="description" maxlength="250"></label><label class="fact-field"><span>Cantidad</span><input data-p="qty" type="number" min="0.001" max="1000000" step="0.001" value="1"></label><label class="fact-field"><span>Precio unitario final ($)</span><input data-p="price" type="number" min="0.01" max="1000000000" step="0.01" value=""></label><button class="secondary" type="button">Quitar</button>';row.querySelector('button').onclick=()=>{if($('fpRows').children.length>1){row.remove();updatePersonalTotal();$('fpRows').dispatchEvent(new Event('input',{bubbles:true}));$('fpResult').textContent='Cambios sin validar.';}};$('fpRows').appendChild(row);updatePersonalTotal();$('fpRows').dispatchEvent(new Event('input',{bubbles:true}));}
 function personalLineCents(qty,price){
  const q=Math.round(qty*1000),p=Math.round(price*100);
  if(!Number.isSafeInteger(q)||!Number.isSafeInteger(p)||q<=0||p<=0)return NaN;
@@ -851,7 +997,7 @@ function printDraft(record=null){
 }
 window.addEventListener('arcuva-page-facturacion',async()=>{
  if(!base.getProfile())return;if(!ready)init();
- experimentalInvoice('experimental-status');
+ if(v22Allowed())v22LoadClients();
  try{await loadClients();await loadDrafts();}catch(e){message('No se pudieron cargar los datos: '+(e.message||e),true);}
 });
 })();
