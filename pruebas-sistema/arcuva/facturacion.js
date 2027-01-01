@@ -102,12 +102,12 @@ function v22Layout(){
  const main=$('factPersonalRoot');const technical=[root.querySelector(':scope > .fact-notice'),root.querySelector(':scope > .fact-arca-status'),$('factExpHistory')?.closest('.fact-history'),$('v22PersonalTech')];
  if(allowed){
   add('nueva','Nueva factura',[main]);
-  const h=add('emitidas','Facturas emitidas',[]);h.innerHTML='<div class="fact-card"><div class="fact-items-head"><h3>Facturas emitidas</h3>'+v22Btn('v22HistRefresh','Actualizar')+'</div><div class="fact-grid">'+v22Select('v22Range','Período',[['all','Todas'],['month','Este mes'],['year','Este año'],['custom','Rango de fechas']])+v22Input('v22HistFrom','Desde','date')+v22Input('v22HistTo','Hasta','date')+v22Input('v22HistSearch','Buscar cliente, CUIT, número o CAE','search')+v22Select('v22HistSort','Orden',[['desc','Más recientes'],['asc','Más antiguas'],['client','Cliente A–Z']])+'</div><div class="fact-actions">'+v22Btn('v22Excel','Excel (CSV)')+v22Btn('v22Pdf','Listado / PDF')+'</div><p id="v22HistStatus" role="status"></p><div id="v22HistList" style="overflow:auto"></div></div>';
+  const h=add('emitidas','Facturas emitidas',[]);h.innerHTML='<div class="fact-card"><div class="fact-items-head"><h3>Facturas emitidas</h3>'+v22Btn('v22HistRefresh','Actualizar')+'</div><div class="fact-grid">'+v22Select('v22Range','Período',[['all','Todas'],['month','Este mes'],['year','Este año'],['custom','Rango de fechas']])+v22Input('v22HistFrom','Desde','date')+v22Input('v22HistTo','Hasta','date')+v22Input('v22HistSearch','Buscar cliente, CUIT, número o CAE','search')+v22Select('v22HistSort','Orden',[['desc','Más recientes'],['asc','Más antiguas'],['client','Cliente A–Z']])+'</div><div class="fact-actions">'+v22Btn('v22Excel','Excel')+v22Btn('v22Pdf','Listado / PDF')+'</div><p id="v22HistStatus" role="status"></p><div id="v22HistList" style="overflow:auto"></div></div>';
   const d=add('borradores','Borradores',[]);d.innerHTML='<div class="fact-card"><div class="fact-items-head"><h3>Borradores personales</h3>'+v22Btn('v22DraftRefresh','Actualizar')+'</div><p id="v22DraftListStatus" role="status"></p><div id="v22DraftList"></div></div>';
   const c=add('clientes','Clientes',[]);c.innerHTML='<div class="fact-card"><div class="fact-items-head"><h3>Clientes personales</h3>'+v22Btn('v22AddClient','+ Nuevo cliente',true)+'</div>'+v22Input('v22ClientFilter','Buscar nombre o CUIT','search')+'<label><input id="v22Inactive" type="checkbox"> Mostrar inactivos</label><p id="v22ClientStatus" role="status"></p><div id="v22ClientEditor" hidden></div><div id="v22ClientList"></div></div>';
   add('tecnica','Configuración técnica',technical);
   $('v22HistRefresh').onclick=v22LoadHistory;$('v22Range').onchange=()=>{v22Range();v22LoadHistory();};for(const id of ['v22HistFrom','v22HistTo'])$(id).onchange=v22LoadHistory;
-  $('v22HistSearch').oninput=v22RenderHistory;$('v22HistSort').onchange=v22RenderHistory;$('v22Excel').onclick=v22ExportCSV;$('v22Pdf').onclick=v22ExportPDF;v22Range();
+  $('v22HistSearch').oninput=v22RenderHistory;$('v22HistSort').onchange=v22RenderHistory;$('v22Excel').onclick=v22ExportExcel;$('v22Pdf').onclick=v22ExportPDF;v22Range();
   $('v22DraftRefresh').onclick=v22LoadDrafts;$('v22AddClient').onclick=()=>v22EditClient();$('v22ClientFilter').oninput=v22RenderClients;$('v22Inactive').onchange=v22RenderClients;
  }else{main.hidden=true;technical.filter(Boolean).forEach(n=>n.hidden=true);}
  add('arcuva','Arcuva · Comercial',[root.querySelector(':scope > .fact-layout'),$('factHistory')?.closest('.fact-history')]);
@@ -187,10 +187,33 @@ function v22RenderHistory(){
  $('v22Excel').disabled=$('v22Pdf').disabled=!rows.length;
  $('v22HistList').querySelectorAll('[data-fiscal]').forEach(b=>b.onclick=()=>printFiscalV21(rows.find(r=>r.id===b.dataset.fiscal),$('v22HistStatus')));
 }
-function v22ExportCSV(){
- const cells=v=>'"'+String(v??'').replace(/^[=+\-@\t\r]/,x=>"'"+x).replace(/"/g,'""')+'"';
- const rows=v22Filtered(),csv='\ufeff'+[v22Headers,...rows.map(r=>v22Cells(r).map((x,i)=>i===4?x.toFixed(2).replace('.',','):x)),['','','','TOTAL',v22Total(rows).toFixed(2).replace('.',','),'']].map(r=>r.map(cells).join(';')).join('\r\n');
- const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='facturas-emitidas.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+function v22Zip(files){
+ const enc=new TextEncoder(),parts=[],central=[];let offset=0;
+ const crc=bytes=>{let c=0xffffffff;for(const b of bytes){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;};
+ const header=(len,fields)=>{const a=new Uint8Array(len),v=new DataView(a.buffer);for(const [pos,n,size] of fields)size===4?v.setUint32(pos,n,true):v.setUint16(pos,n,true);return a;};
+ for(const [name,xml] of Object.entries(files)){
+  const n=enc.encode(name),b=enc.encode(xml),c=crc(b);
+  const local=header(30,[[0,0x04034b50,4],[4,20,2],[14,c,4],[18,b.length,4],[22,b.length,4],[26,n.length,2]]);
+  const dir=header(46,[[0,0x02014b50,4],[4,20,2],[6,20,2],[16,c,4],[20,b.length,4],[24,b.length,4],[28,n.length,2],[42,offset,4]]);
+  parts.push(local,n,b);central.push(dir,n);offset+=local.length+n.length+b.length;
+ }
+ const size=central.reduce((t,b)=>t+b.length,0),count=Object.keys(files).length;
+ return new Blob([...parts,...central,header(22,[[0,0x06054b50,4],[8,count,2],[10,count,2],[12,size,4],[16,offset,4]])],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function v22Workbook(rows){
+ const xml=s=>esc(String(s??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,''));
+ const data=[v22Headers,...rows.map(v22Cells),['','','','TOTAL',v22Total(rows),'']];
+ const sheet=data.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((v,j)=>'<c r="'+String.fromCharCode(65+j)+(i+1)+'"'+(typeof v==='number'?'><v>'+v+'</v>':' t="inlineStr"><is><t xml:space="preserve">'+xml(v)+'</t></is>')+'</c>').join('')+'</row>').join('');
+ return v22Zip({
+ '[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+ '_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+ 'xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Facturas emitidas" sheetId="1" r:id="rId1"/></sheets></workbook>',
+ 'xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+ 'xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="2" width="20" customWidth="1"/><col min="3" max="3" width="42" customWidth="1"/><col min="4" max="6" width="20" customWidth="1"/></cols><sheetData>'+sheet+'</sheetData></worksheet>'
+ });
+}
+function v22ExportExcel(){
+ const url=URL.createObjectURL(v22Workbook(v22Filtered()));const a=document.createElement('a');a.href=url;a.download='facturas-emitidas.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
 function v22ExportPDF(){
  const rows=v22Filtered(),win=window.open('','_blank');if(!win){v22Msg('v22HistStatus','El navegador bloqueó la ventana de impresión.');return;}
