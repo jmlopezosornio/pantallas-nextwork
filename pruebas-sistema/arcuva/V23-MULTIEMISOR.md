@@ -22,7 +22,7 @@ Conservar el diseño V22: selección, registro y edición de clientes; condició
 - Perfil fiscal recuperado con condición Monotributista; plantilla y logotipo vinculados a NextWork.
 - Claves locales de operación de homologación y producción: deben aislarse también por contexto autorizado de emisor y ambiente.
 - Invocaciones desde el frontend: `facturacion-historial-homo-test`, `arca-homologacion-arcuva-test`, `facturacion-validacion-borrador-test`, `facturacion-catalogos-homo-test`, `facturacion-autorizacion-prod`, `facturacion-conexion-prod`, `facturacion-autorizacion-homo-test`.
-- El código fuente de las funciones desplegadas no quedó localizado bajo `supabase/functions/<nombre>/index.ts` en esta rama. Debe inventariarse y versionarse de forma segura antes de refactorizar: esta rama conserva el frontend, no constituye un respaldo verificado de todo el backend.
+- El código fuente de las ocho funciones desplegadas se recuperó directamente desde Supabase en una copia de referencia privada, con versiones y metadatos de 13 tablas (sin filas ni secretos de configuración). Se verificó la integridad del archivo. Las funciones no se publicaron en Git ni se desplegaron de nuevo. Esta rama conserva el frontend; la captura del backend es independiente y no es todavía un instalador reproducible.
 
 ## Contrato de perfil de emisor (propuesto, no implementado)
 
@@ -44,7 +44,7 @@ Conservar el diseño V22: selección, registro y edición de clientes; condició
 ## Etapas
 
 1. **Base V23**: preservar V22 y documentar el inventario (esta etapa).
-2. **V23**: recuperar el código backend y esquemas, diseñar un perfil configurable, ejecutar pruebas de regresión del flujo V22 sin emitir, y validar con datos ficticios.
+2. **V23**: análisis de la captura de backend y metadatos (recuperados), completar dependencias SQL, diseñar un perfil configurable, ejecutar pruebas de regresión del flujo V22 sin emitir, y validar con datos ficticios.
 3. **V24**: empaquetado reproducible, instalación independiente en un sistema piloto (Agenda AMUC si se confirma), configuración fiscal y homologación del emisor autorizado. No desplegar las funciones ni ejecutar migraciones en el sistema piloto hasta identificar su proyecto, arquitectura y requisitos fiscales.
 4. **V25**: evaluar e implementar nuevos comprobantes con reglas fiscales y homologación por tipo.
 
@@ -56,3 +56,9 @@ Conservar el diseño V22: selección, registro y edición de clientes; condició
 - Historial, numeración, QR y CAE coherentes con el emisor correcto.
 - PDF y catálogo se mantienen y el logo se elige por perfil.
 - No registrar contraseñas, certificados privados ni datos reales en fixtures. No realizar una emisión de producción como prueba técnica.
+
+## Captura de referencia (01/01/2027)
+
+- Funciones desplegadas recuperadas: conexión prod v7, autorización prod v3, autorización homo v17, historial homo v15, homologación Arcuva v29, validación borrador v15, catálogos homo v15, diagnóstico v16.
+- Inventario estructural: 13 tablas, 118 columnas, 69 restricciones, 26 índices, 15 políticas y 2 triggers. No incluye filas ni cuerpos de funciones SQL dependientes.
+- El proyecto de Agenda AMUC no figura en la conexión Supabase actual. Identificar su proyecto y repositorio antes de instalar o modificar nada allí.
