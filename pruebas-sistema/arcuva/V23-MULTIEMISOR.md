@@ -1,4 +1,6 @@
-# NextWork — V23 Multiemisor (base de desarrollo)
+# NextWork — V23 Base de facturación portable (instalaciones independientes)
+
+**Decisión de arquitectura (01/01/2027):** replicar el módulo en sistemas totalmente separados, cada uno con un único emisor propio (por ejemplo, Agenda AMUC). Compartir el código fuente reutilizable, no una instancia operativa, base de datos, proyecto Supabase, credenciales, usuarios, catálogos ni historial. La rama conserva su nombre histórico `facturacion-v23-multiemisor`, pero no se construirá una plataforma compartida de múltiples CUIT.
 
 ## Punto de partida
 
@@ -37,19 +39,19 @@ Conservar el diseño V22: selección, registro y edición de clientes; condició
 - Mantener los datos fiscales del comprobante autorizado inmutables en el historial. Impresión y QR se reconstruyen desde ese registro, no desde el perfil actual.
 - Validar cada tipo de comprobante de forma independiente; A/B y notas de crédito no quedan habilitadas por incorporar un nuevo CUIT.
 - Nunca copiar claves privadas, certificados, secretos, tickets, ni habilitación de emisión de un emisor a otro. Configurar cada emisor mediante un procedimiento autorizado y validar primero en homologación.
-- En un despliegue independiente, conservar el mismo contrato y separar proyecto/base/credenciales según corresponda. En un despliegue compartido, la separación de datos y permisos es obligatoria.
+- Cada instalación conserva el mismo contrato y un proyecto Supabase/base de datos, configuración, funciones, secretos y dominio o frontend propios. No habrá un selector de emisores ni acceso cruzado entre instalaciones. Para Agenda AMUC, integrar el módulo con sus clientes y reservas únicamente dentro de su propia instalación, sin migrar información de NextWork.
 
 ## Etapas
 
 1. **Base V23**: preservar V22 y documentar el inventario (esta etapa).
 2. **V23**: recuperar el código backend y esquemas, diseñar un perfil configurable, ejecutar pruebas de regresión del flujo V22 sin emitir, y validar con datos ficticios.
-3. **V24**: administración de emisores y membresías, separación de datos, pruebas de aislamiento y homologación para un segundo emisor autorizado.
+3. **V24**: empaquetado reproducible, instalación independiente en un sistema piloto (Agenda AMUC si se confirma), configuración fiscal y homologación del emisor autorizado. No desplegar las funciones ni ejecutar migraciones en el sistema piloto hasta identificar su proyecto, arquitectura y requisitos fiscales.
 4. **V25**: evaluar e implementar nuevos comprobantes con reglas fiscales y homologación por tipo.
 
 ## Criterios para liberar
 
 - V22 sin cambios y regresión de facturación actual aprobada.
-- Dos perfiles ficticios separados; ningún usuario de uno puede leer ni modificar datos del otro sin autorización.
+- Dos instalaciones de prueba con datos ficticios, proyectos y secretos independientes; comprobar que ninguna consulta, caché de autenticación, emisión ni recuperación cruza el límite entre ellas.
 - El cliente no puede seleccionar arbitrariamente credenciales ni autorizar emisión; el backend bloquea emisión no habilitada.
 - Historial, numeración, QR y CAE coherentes con el emisor correcto.
 - PDF y catálogo se mantienen y el logo se elige por perfil.
