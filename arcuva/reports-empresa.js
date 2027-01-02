@@ -52,7 +52,7 @@ function fill(){
  const clients=[...new Set(cs.map(c=>c.cliente).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
  selectOptions('rptCliente',clients.map(v=>({value:v,label:v})),'Todos');
  selectOptions('rptCampania',cs.map(c=>({value:c.id,label:c.campania})).sort((a,b)=>String(a.label).localeCompare(String(b.label),'es')),'Todas');
- selectOptions('rptPantalla',screens.map(s=>({value:s.id,label:s.nombre})).sort((a,b)=>String(a.label).localeCompare(String(b.label),'es')),'Todas');
+ selectOptions('rptPantalla',screens.map(s=>({value:s.id,label:s.nombre})),'Todas');
 }
 function updateMode(next){
  mode=next==='fechas'?'fechas':'general';

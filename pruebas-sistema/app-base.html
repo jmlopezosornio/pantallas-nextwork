@@ -1751,6 +1751,7 @@
         </div>
         <div class="screens-toolbar">
           <div class="screens-toolbar-note"><span id="screensSummary">Cargando pantallas…</span></div>
+          <button type="button" id="ordenVisualPantallasBtn" class="btn btn-outline btn-sm hidden" onclick="openOrdenVisualPantallas()">Ordenar pantallas</button>
         </div>
         <div id="pantallasCards" class="screens-list"></div>
       </section>
@@ -1918,6 +1919,7 @@
 
 <div id="modalRoot"></div>
 
+<script src="../screen-order.js?v=20270102-1"></script>
 <script>
   // =========================================================
   // CONFIGURACIÓN SUPABASE
@@ -2709,7 +2711,7 @@
       { data:players, error:playersError },
       { data:groupLinks, error:groupLinksError }
     ] = await Promise.all([
-      sb.from('pantallas').select('*').eq('activo',true).order('nombre'),
+      sb.from('pantallas').select('*').eq('activo',true).order('orden_visual',{ascending:true,nullsFirst:false}).order('nombre'),
       sb.from('players').select('id,pantalla_id,ultima_conexion,ultima_sincronizacion,tipo,version_player,proveedor,vnnox_player_id,vnnox_sn,vnnox_version,vnnox_online_status,estado'),
       sb.from('grupos_pantallas').select('grupo_id,pantalla_id')
     ]);
@@ -2800,9 +2802,24 @@
     return ['online','offline','sincronizando','error'].includes(estado) ? estado : 'offline';
   }
 
+  async function openOrdenVisualPantallas(){
+    if(!isAdmin() && !isSuperAdmin())return;
+    const all=cachePantallas.filter(p=>p.empresa_id&&(isSuperAdmin()||p.empresa_id===currentProfile?.empresa_id));
+    const byCompany=new Map();
+    for(const p of all){if(!byCompany.has(p.empresa_id))byCompany.set(p.empresa_id,[]);byCompany.get(p.empresa_id).push(p);}
+    if(!byCompany.size)return;
+    const {data,error}=await sb.from('empresas').select('id,nombre_fantasia').in('id',[...byCompany.keys()]);
+    if(error){alert('No se pudieron consultar las empresas: '+error.message);return;}
+    const names=new Map((data||[]).map(e=>[e.id,e.nombre_fantasia]));
+    if(!window.NextWorkScreenOrder){alert('No se pudo cargar el editor de orden. Actualizá la página.');return;}
+    const groups=[...byCompany].map(([id,screens])=>({id,label:names.get(id)||'Empresa',screens})).sort((a,b)=>a.label.localeCompare(b.label,'es'));
+    window.NextWorkScreenOrder.open({db:sb,groups,reload:async()=>{await loadPantallas();initReproFiltros();await loadDashboard();}});
+  }
+
   function renderPantallasCards(){
     const target = $('pantallasCards');
     const summary = $('screensSummary');
+    $('ordenVisualPantallasBtn')?.classList.toggle('hidden', !(isAdmin() || isSuperAdmin()) || !cachePantallas.some(p=>p.empresa_id&&(isSuperAdmin()||p.empresa_id===currentProfile?.empresa_id)));
     if(!target) return;
 
     const online = cachePantallas.filter(p => p._estadoReal === 'online').length;
@@ -3329,7 +3346,7 @@
       const current = el.value;
       const seen = new Set();
       const options = rows.filter(x => x?.id && !seen.has(x.id) && seen.add(x.id))
-        .sort((a,b) => String(labelFn(a)||'').localeCompare(String(labelFn(b)||''),'es'))
+        .sort((a,b) => id==='reproPantalla' ? 0 : String(labelFn(a)||'').localeCompare(String(labelFn(b)||''),'es'))
         .map(x => `<option value="${x.id}">${escapeHtml(labelFn(x) || '')}</option>`).join('');
       const first = id === 'reproPantalla' ? 'Todas' : id === 'reproCliente' ? 'Todos' : 'Todas';
       el.innerHTML = `<option value="">${first}</option>${options}`;
@@ -3837,7 +3854,7 @@
       sb.from('usuarios_grupos').select('*').eq('usuario_id',usuarioId),
       sb.from('grupos_pantallas').select('grupo_id,pantalla_id'),
       sb.from('usuarios_pantallas').select('pantalla_id').eq('usuario_id',usuarioId),
-      sb.from('pantallas').select('id,nombre,ubicacion,empresa_id').eq('activo',true).order('nombre')
+      sb.from('pantallas').select('id,nombre,ubicacion,empresa_id,orden_visual').eq('activo',true).order('orden_visual',{ascending:true,nullsFirst:false}).order('nombre')
     ]);
 
     if(userError){ alert(userError.message); return; }

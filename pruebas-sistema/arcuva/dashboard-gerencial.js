@@ -37,7 +37,7 @@ function initFilters(){
  model.campaigns.forEach(c=>{const a=Number(simpleDate(c.fecha_desde).slice(0,4)),b=Number(simpleDate(c.fecha_hasta).slice(0,4));if(a>=2020&&a<=2100)years.add(a);if(b>=2020&&b<=2100)years.add(b);});
  y.replaceChildren(...[...years].sort((a,b)=>b-a).map(n=>new Option(String(n),String(n))));
  y.value=[...y.options].some(o=>o.value===old)?old:String(new Date().getFullYear());
- setOptions('gerScreen',model.screens.map(s=>({value:s.id,label:s.nombre})).sort((a,b)=>a.label.localeCompare(b.label,'es')),'Todas');
+ setOptions('gerScreen',model.screens.map(s=>({value:s.id,label:s.nombre})),'Todas');
  setOptions('gerCity',[...new Set(model.screens.map(s=>String(s.ubicacion||'').trim()).filter(Boolean))].sort().map(x=>({value:x,label:x})),'Todas');
  setOptions('gerClient',[...new Set(model.campaigns.map(c=>String(c.cliente||'').trim()).filter(Boolean))].sort().map(x=>({value:x,label:x})),'Todos');
 }

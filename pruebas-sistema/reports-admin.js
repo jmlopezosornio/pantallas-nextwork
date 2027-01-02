@@ -237,7 +237,7 @@
       : [...new Map(campaigns.map(c => [String(clientId(c)||clientName(c)), {value:String(clientId(c)||clientName(c)),label:clientName(c)}])).values()].sort((a,b)=>a.label.localeCompare(b.label,'es'));
     fill('reportCliente', clientValues, 'Todos');
     fill('reportCampania', campaigns.filter(c=>c?.id).map(c=>({value:String(c.id),label:campaignName(c)})).sort((a,b)=>a.label.localeCompare(b.label,'es')), 'Todas');
-    fill('reportPantalla', screens.filter(p=>p?.id).map(p=>({value:String(p.id),label:p.nombre||'Pantalla'})).sort((a,b)=>a.label.localeCompare(b.label,'es')), 'Todas');
+    fill('reportPantalla', screens.filter(p=>p?.id).map(p=>({value:String(p.id),label:p.nombre||'Pantalla'})), 'Todas');
   }
 
   function setMode(mode){

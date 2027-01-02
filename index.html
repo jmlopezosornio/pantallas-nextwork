@@ -51,7 +51,6 @@
       .concat((cachePantallas || [])
         .filter(p => p && p.id)
         .slice()
-        .sort((a,b)=>String(a.nombre||'').localeCompare(String(b.nombre||''),'es'))
         .map(p => '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.nombre || 'Pantalla') + (p.ubicacion ? ' · ' + escapeHtml(p.ubicacion) : '') + '</option>'));
     select.innerHTML = options.join('');
     if([...select.options].some(o => o.value === current)) select.value = current;

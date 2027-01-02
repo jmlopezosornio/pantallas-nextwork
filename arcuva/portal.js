@@ -75,8 +75,8 @@
     if(!profile)return;
     const current=++epoch;
     const {data:screens,error:err}=await db.from('pantallas')
-      .select('id,nombre,ubicacion,ancho,alto,empresa_id,activo')
-      .eq('empresa_id',COMPANY_ID).eq('activo',true).order('nombre');
+      .select('id,nombre,ubicacion,ancho,alto,empresa_id,activo,orden_visual')
+      .eq('empresa_id',COMPANY_ID).eq('activo',true).order('orden_visual',{ascending:true,nullsFirst:false}).order('nombre');
     if(current!==epoch||!profile)return;
     if(err){for(const id of ['dashScreenList','screenTable','campaignTable','clientTable','reportTable']) { const el=$(id); if(el) el.innerHTML=empty('No se pudieron leer las pantallas: '+err.message); } return;}
     const allowedScreens=(screens||[]).filter(p=>p.empresa_id===COMPANY_ID&&p.activo===true);
@@ -191,6 +191,16 @@
     return {label:'Fuera de línea',cls:'nw-connection-offline',detail:last?'Última comunicación registrada: '+new Date(last).toLocaleString('es-AR')+'.':'No hay comunicaciones registradas del reproductor.'};
   }
   function renderScreens(){
+    const orderBtn=$('arcuvaScreenOrderBtn');
+    if(orderBtn){
+      const allowed=profile?.es_superadmin===true||(profile?.empresa_id===COMPANY_ID&&profile?.rol==='administrador');
+      orderBtn.classList.toggle('hidden',!allowed||!model.screens.length);
+      orderBtn.onclick=()=>{
+        if(!allowed)return;
+        if(!window.NextWorkScreenOrder){alert('No se pudo cargar el editor de orden. Actualizá la página.');return;}
+        window.NextWorkScreenOrder.open({db,groups:[{id:COMPANY_ID,label:'Arcuva',screens:model.screens}],reload:loadData});
+      };
+    }
     const superadmin=profile?.es_superadmin===true;
     const screenRows=model.screens||[];
     const players=model.playerRows||[];

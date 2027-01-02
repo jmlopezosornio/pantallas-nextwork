@@ -13,7 +13,7 @@
   <script>
     (() => {
       const stamp = Date.now().toString(36);
-      const files = [{"tag":"link","path":"./portal.css"},{"tag":"script","path":"https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"},{"tag":"script","path":"./portal.js"},{"tag":"script","path":"./portal-admin.js"},{"tag":"script","path":"./facturacion.js"},{"tag":"script","path":"./dashboard-operativo.js"},{"tag":"script","path":"./dashboard-gerencial.js"},{"tag":"script","path":"./reports-empresa.js"},{"tag":"script","path":"./superadmin-usuarios.js"},{"tag":"script","path":"./ordenes-trabajo.js"},{"tag":"script","path":"./certificaciones-publicidad.js"},{"tag":"link","path":"./portal-admin.css"},{"tag":"link","path":"./facturacion.css"},{"tag":"link","path":"./dashboard-compact.css"},{"tag":"link","path":"./dashboard-gerencial.css"}];
+      const files = [{"tag":"link","path":"./portal.css"},{"tag":"script","path":"https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"},{"tag":"script","path":"./../../screen-order.js"},{"tag":"script","path":"./portal.js"},{"tag":"script","path":"./portal-admin.js"},{"tag":"script","path":"./facturacion.js"},{"tag":"script","path":"./dashboard-operativo.js"},{"tag":"script","path":"./dashboard-gerencial.js"},{"tag":"script","path":"./reports-empresa.js"},{"tag":"script","path":"./superadmin-usuarios.js"},{"tag":"script","path":"./ordenes-trabajo.js"},{"tag":"script","path":"./certificaciones-publicidad.js"},{"tag":"link","path":"./portal-admin.css"},{"tag":"link","path":"./facturacion.css"},{"tag":"link","path":"./dashboard-compact.css"},{"tag":"link","path":"./dashboard-gerencial.css"}];
       for (const file of files) {
         const local = file.path.startsWith('./');
         const source = local ? file.path + '?nw=' + stamp : file.path;
@@ -143,6 +143,7 @@
             <button type="button" id="refreshBtn" class="secondary">Actualizar</button>
           </div>
           <div id="superadminScreenTools" class="panel hidden superadmin-tools"><strong>Administración avanzada de pantallas</strong><p class="lead">Para agregar, editar, asignar o dar de baja pantallas, utilizá el panel central de NextWork. Este portal muestra solamente las pantallas de Arcuva.</p><a class="primary superadmin-link" href="https://pantallas.nextwork.com.ar/pruebas-sistema/" target="_blank" rel="noopener noreferrer">Administrar pantallas en NextWork</a></div>
+          <div style="display:flex;justify-content:flex-end;margin:0 0 10px"><button type="button" id="arcuvaScreenOrderBtn" class="secondary hidden">Ordenar pantallas</button></div>
           <div class="panel" id="screenTable"><div class="empty">Cargando pantallas…</div></div>
         </section>
 
