@@ -83,3 +83,14 @@ Referencias oficiales consultadas el 02/01/2027:
 - ARCA, especificaciones WSFEv1: https://arca.gob.ar/ws/WSFEV1/documentos/manual-desarrollador-COMPG-v3-4-2.pdf
 
 Estado: requisitos de diseño; no implementado ni probado en homologación.
+
+
+## Selección automática del formulario según perfil fiscal — V23
+
+El usuario confirmó que cada sistema tendrá un solo emisor propio y que al cargar su perfil el módulo debe elegir el formulario correspondiente automáticamente. No inferir condición fiscal únicamente a partir del CUIT: el dato fiscal validado proviene del servidor de esa instalación.
+
+Implementación inicial: `facturacion-portable/perfil-fiscal.mjs`. Funciones puras reutilizables para determinar modo de UI (C sin IVA separado; A/B con IVA), sugerir clase según receptor en operaciones internas ordinarias, identificar leyendas y modo de resumen impositivo, y bloquear combinaciones desconocidas. El perfil exento se reconoce como modalidad C; su emisión todavía no está implementada. El resultado es una sugerencia de presentación, jamás una autorización de emisión. Una lista genérica de tipos WSFE no demuestra habilitación fiscal del emisor. Si el perfil cambia, invalidar el borrador y la confirmación anterior antes de recalcular; jamás modificar comprobantes ya autorizados.
+
+Pruebas ejecutadas: `node --test facturacion-portable/perfil-fiscal.test.mjs`, 15 casos aprobados. Incluyen condiciones fiscales, emisor o receptor desconocido, regímenes especiales, leyenda de monotributo y rechazo de tipos no confirmados. Pendiente integración con formulario, motor fiscal de importes, configuración autorizada en backend, PDF A/B y homologación. No se publicaron cambios en V22 ni se emitieron comprobantes.
+
+Referencia oficial: https://arca.gob.ar/facturacion/regimen-general/
