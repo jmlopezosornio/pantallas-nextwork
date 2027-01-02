@@ -94,3 +94,18 @@ Implementación inicial: `facturacion-portable/perfil-fiscal.mjs`. Funciones pur
 Pruebas ejecutadas: `node --test facturacion-portable/perfil-fiscal.test.mjs`, 15 casos aprobados. Incluyen condiciones fiscales, emisor o receptor desconocido, regímenes especiales, leyenda de monotributo y rechazo de tipos no confirmados. Pendiente integración con formulario, motor fiscal de importes, configuración autorizada en backend, PDF A/B y homologación. No se publicaron cambios en V22 ni se emitieron comprobantes.
 
 Referencia oficial: https://arca.gob.ar/facturacion/regimen-general/
+
+
+## Motor de cálculo fiscal portable — V23
+
+Implementación de referencia: `facturacion-portable/calculo-fiscal.mjs`, con tests en el mismo directorio. Es una función pura de borrador para facturas internas ordinarias A/B/C. No emite ni determina aplicabilidad fiscal, no se conecta a ARCA y no implica autorización de ningún tipo.
+
+- Aritmética con enteros BigInt: importes en centavos, cantidad en milésimas y alícuotas/descuentos en puntos básicos (21% = 2100). Modo de precio explícito por comprobante: neto o IVA incluido.
+- Redondeo half-up definido para el subtotal de cada línea y su descuento. Agrupación por alícuota, distribución de centavos por mayores restos, desempate por orden de línea; conciliación de totales y verificación de límites.
+- Los tipos de IVA se reciben del catálogo fiscal previamente validado para la instalación. Distinguir gravado a 0%, exento, no gravado y factura C sin IVA discriminado. En C el subtotal se asigna a ImpNeto.
+- Resumen: neto, no gravado, exento, IVA por alícuota y total IVA, otros tributos externos y total. Si se ingresa un precio con IVA incluido, conservar exactamente el total introducido descontado y no duplicar IVA. Si una diferencia de redondeo o IVA cero con alícuota positiva requiere revisión, se devuelve advertencia; el servidor debe tratarla explícitamente antes de autorizar.
+- Otros tributos: solo se reciben importes externos como borrador provisional; no se determina ni calcula automáticamente una percepción. Pendiente validar su aplicabilidad, base, códigos y estructura WSFE. Comprobantes C con otros tributos quedan fuera del alcance inicial.
+- Pruebas Node: 14 casos aprobados, incluido un caso de pruebas de conciliación de 600 combinaciones de importes. No constituye prueba de aceptación de ARCA ni homologación.
+- Siguiente: integrar motor y selector con UI de prueba, perfil del servidor y validación del payload antes de pedir CAE. No conectar producción ni alterar V22.
+
+Referencia técnica: https://www.arca.gob.ar/fe/ayuda/documentos/wsfev1-RG-4291.pdf
