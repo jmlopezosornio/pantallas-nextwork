@@ -62,3 +62,24 @@ Conservar el diseño V22: selección, registro y edición de clientes; condició
 - Funciones desplegadas recuperadas: conexión prod v7, autorización prod v3, autorización homo v17, historial homo v15, homologación Arcuva v29, validación borrador v15, catálogos homo v15, diagnóstico v16.
 - Inventario estructural: 13 tablas, 118 columnas, 69 restricciones, 26 índices, 15 políticas y 2 triggers. No incluye filas ni cuerpos de funciones SQL dependientes.
 - El proyecto de Agenda AMUC no figura en la conexión Supabase actual. Identificar su proyecto y repositorio antes de instalar o modificar nada allí.
+
+
+## Perfil fiscal de responsable inscripto — caso Arcuva (02/01/2027)
+
+Ampliar el motor portable para dos perfiles fiscales iniciales: monotributista (C, ya operativo en NextWork) y responsable inscripto (A/B, pendiente). No compartir instalaciones, datos o credenciales, ni modificar la producción V22.
+
+- Determinar clase por condición fiscal del emisor y receptor, y por autorizaciones efectivas de ARCA: en operaciones internas ordinarias, responsable inscripto a responsable inscripto o monotributista: A (con variantes autorizadas si corresponden); a consumidor final o exento: B. Incorporar leyenda obligatoria cuando corresponda a receptor monotributista. Bloquear combinaciones no implementadas y validar otros regímenes (FCE MiPyME, exportación, etc.) antes de habilitarlos.
+- Catálogo de conceptos con tratamiento fiscal y alícuota predeterminada configurable. Permitir ajuste autorizado por línea cuando corresponda, distinguir gravado, exento y no gravado; no asumir que 0% significa exento. Consultar catálogo ARCA y validar las alícuotas aplicables a las actividades de Arcuva con su contador.
+- Entrada por precio neto más IVA o precio final con IVA incluido, explícitamente identificada. Usar aritmética decimal/centavos, criterios de redondeo documentados y agrupación por alícuota con conciliación de total. No calcular impuestos con etiquetas visuales ni números de punto flotante sin control.
+- Modelar subtotal neto gravado, conceptos no gravados, exentos, IVA por alícuota, otros tributos y percepciones cuando procedan, descuentos, total y moneda. No duplicar impuestos ya incluidos. El servidor recalcula y valida los datos antes de solicitar CAE; preservar importes autorizados sin recalcularlos desde valores actuales.
+- Adaptar payload WSFEv1: ImpNeto, ImpTotConc, ImpOpEx, ImpIVA, ImpTrib, ImpTotal, detalle Iva/AlicIva y Tributos cuando correspondan; consultar tipos de comprobante, IVA y demás catálogos vigentes. Diferenciar numeración, idempotencia y recuperación por tipo y punto de venta.
+- PDF A con IVA discriminado; PDF B con precio final y bloque de transparencia fiscal, cuando corresponda, incluyendo IVA contenido y otros impuestos nacionales indirectos conforme RG 5614/2024. El IVA contenido no se suma nuevamente al total.
+- Historial con filtros por clase, fecha y cliente, resumen de ventas e IVA por alícuota y exportación para contabilidad. Notas de crédito y débito vinculadas al comprobante de origen: implementar y homologar antes de habilitar.
+- Tratamiento de percepciones provinciales/nacionales, condición del emisor, regímenes especiales y actividad económica: confirmar con el profesional contable de Arcuva antes de homologar el caso real. No confundir inscripción IIBB con obligación automática de cobrar percepciones.
+
+Referencias oficiales consultadas el 02/01/2027:
+- ARCA, régimen general y clases: https://arca.gob.ar/facturacion/regimen-general/comprobantes.asp
+- RG 5614/2024, transparencia fiscal: https://biblioteca.arca.gob.ar/search/query/norma.aspx?p=t%3ARAG%7Cn%3A5614%7Co%3A9%7Ca%3A2024%7Cf%3A12%2F12%2F2024
+- ARCA, especificaciones WSFEv1: https://arca.gob.ar/ws/WSFEV1/documentos/manual-desarrollador-COMPG-v3-4-2.pdf
+
+Estado: requisitos de diseño; no implementado ni probado en homologación.
